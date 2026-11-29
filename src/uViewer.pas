@@ -23,11 +23,31 @@ type
   end;
   PFind = ^TFind;
   { fl: style bits (SF_*); fg/bg: VGA colour 0..15, or -1 for the normal text colour }
-  TCl = record ch: Byte; src: Int64; fl: Byte; fg, bg: ShortInt; end;
+  { u: the Unicode character to show (ch is its CP437 form for the terminal); rl: markdown roles (RL_*),
+    which a GUI shows as real bold/italic and theme colours }
+  TCl = record ch: Byte; src: Int64; fl: Byte; fg, bg: ShortInt; u: Cardinal; rl: Byte; end;
   TCellList = record a: array of TCl; n: Integer; end;
   TMatch = record start: Int64; len: Integer; end;
   TMatchArr = array of TMatch;
   TAnchor = record off, nl: Int64; end;
+  { what a front end paints: the visible cells of the text view, and the rows of the hex view }
+  TVCell = record
+    ch: Byte; u: Cardinal; fl, rl: Byte; fg, bg: ShortInt;
+    hit: Boolean;                   { part of a search match }
+    src: Int64;                     { absolute byte offset in the file }
+  end;
+  TVRow = record
+    line: Integer;                  { index of the line in the buffer }
+    marked: Boolean;                { inside the marked block }
+    n: Integer;
+    cell: array of TVCell;
+  end;
+  THexRow = record
+    off: Int64;                     { absolute offset of the first byte }
+    n: Integer;                     { bytes in this row (16 except at the end) }
+    b: array[0..15] of Byte;
+    hit, marked: array[0..15] of Boolean;
+  end;
 
   TViewer = class
   public
@@ -50,6 +70,11 @@ type
     first, last: Int64;
     byOffset, atEof: Boolean;
     botOff: Int64;
+    vrows: array of TVRow;          { filled by Layout (text view) }
+    nvrows: Integer;
+    hrows: array of THexRow;        { filled by Layout (hex view) }
+    nhrows: Integer;
+    hasRuler: Boolean;
 
     constructor Create;
     procedure Assign(src: TViewer);
@@ -76,6 +101,9 @@ type
     procedure Reveal(abs: Int64; const o: TOpts);
     function Block(out b: TByteArr): Boolean;
     procedure Render(y0, h, w: Integer; const o: TOpts; f: PFind; active: Boolean);
+    { Fit the view to w columns by `content` rows (a ruler takes one of them), reload the window if needed and fill
+      vrows / hrows with what is visible. Also updates first, last, botOff, atEof ... Used by every front end. }
+    procedure Layout(w, content: Integer; const o: TOpts; f: PFind);
   private
     function ReadAt(off, len: Int64; out buf: TByteArr): Int64;
     procedure Load(center: Int64);
@@ -102,9 +130,13 @@ type
     function LineVisible(line: Integer; const o: TOpts): Boolean;
     function Marked(rp: Int64): Boolean;
     function Matches(const f: TFind; from, till: Int64): TMatchArr;
-    procedure RenderInner(y0, h, w: Integer; const o: TOpts; f: PFind; active: Boolean);
-    procedure RenderText(y0, w: Integer; const o: TOpts; f: PFind);
-    procedure RenderHex(y0, w: Integer; const o: TOpts; f: PFind);
+    function HexLabel(absOff: Int64): string;
+    procedure LayoutOnce(w, content: Integer; const o: TOpts; f: PFind);
+    procedure LayoutText(w: Integer; const o: TOpts; f: PFind);
+    procedure LayoutHex(const o: TOpts; f: PFind);
+    procedure PaintInner(y0, h, w: Integer; const o: TOpts; active: Boolean);
+    procedure PaintText(y0, w: Integer; const o: TOpts);
+    procedure PaintHex(y0, w: Integer; const o: TOpts);
   end;
 
 function MakeFind(const text: string; ci: Boolean): TFind;
@@ -288,7 +320,7 @@ begin
 end;
 
 const
-  SF_BOLD = 1; SF_UL = 2; SF_REV = 4;
+  SF_BOLD = 1; SF_UL = 2; SF_REV = 4; SF_ITAL = 8;
   { the text screen has no bold or underline, so they are shown as colours }
   BOLD_FG = 14; UL_FG = 11; BOLDUL_FG = 10;
 
@@ -305,6 +337,8 @@ begin
   cl.a[cl.n].fl := curFl;
   cl.a[cl.n].fg := curFg;
   cl.a[cl.n].bg := curBg;
+  cl.a[cl.n].u := Cp437Uni[ch];
+  cl.a[cl.n].rl := 0;
   Inc(cl.n);
 end;
 
@@ -335,6 +369,7 @@ begin
   if IsZeroWidth(cp) then Exit;
   m := UniToCp437(cp);
   if m < 0 then AddCell(cl, 63, src) else AddCell(cl, m, src);
+  cl.a[cl.n - 1].u := cp;
 end;
 
 
@@ -388,10 +423,12 @@ begin
     case c of
       0: begin curFl := 0; curFg := -1; curBg := -1; end;
       1: curFl := curFl or SF_BOLD;
-      3, 4: curFl := curFl or SF_UL;
+      3: curFl := curFl or SF_ITAL;
+      4: curFl := curFl or SF_UL;
       7: curFl := curFl or SF_REV;
       22: curFl := curFl and not SF_BOLD;
-      23, 24: curFl := curFl and not SF_UL;
+      23: curFl := curFl and not SF_ITAL;
+      24: curFl := curFl and not SF_UL;
       27: curFl := curFl and not SF_REV;
       30..37: curFg := AnsiToVga(c - 30);
       39: curFg := -1;
@@ -474,6 +511,7 @@ const
   MD_HEAD_FG = 14; MD_QUOTE_FG = 7; MD_BULLET_FG = 14;
   MD_BOLD_FG = 10; MD_ITAL_FG = 13; MD_BOTH_FG = 12; MD_LINK_FG = 11;
   MD_CODE_FG = 0; MD_CODE_BG = 7;
+  RL_BOLD = 1; RL_ITAL = 2; RL_CODE = 4; RL_LINK = 8; RL_HEAD = 16; RL_QUOTE = 32; RL_BULLET = 64; RL_RULE = 128;
 
 function MdPunct(c: Byte): Boolean;
 begin
@@ -493,6 +531,7 @@ var
   code: Boolean;
   c: Byte;
   baseFg: Integer;
+  baseRl: Byte;
   nl: array of TCl;
 
   function Ch(x: Integer): Byte;
@@ -512,7 +551,7 @@ begin
   SetLength(kill, n);
   SetLength(mf, n);
   for i := 0 to n - 1 do begin kill[i] := False; mf[i] := 0; end;
-  baseFg := -1;
+  baseFg := -1; baseRl := 0;
   ind := 0;
   while (ind < n) and (cl.a[ind].ch = 32) do Inc(ind);
   if ind >= n then Exit;
@@ -531,7 +570,7 @@ begin
       SetLength(nl, m);
       for i := 0 to m - 1 do begin
         nl[i] := cl.a[0];
-        nl[i].ch := $C4; nl[i].fl := 0; nl[i].fg := MD_QUOTE_FG; nl[i].bg := -1;
+        nl[i].ch := $C4; nl[i].u := $2500; nl[i].rl := RL_RULE; nl[i].fl := 0; nl[i].fg := MD_QUOTE_FG; nl[i].bg := -1;
       end;
       if Length(cl.a) < m then SetLength(cl.a, m);
       for i := 0 to m - 1 do cl.a[i] := nl[i];
@@ -543,7 +582,7 @@ begin
   { fence line: shown as code, not parsed further }
   if (ind + 2 < n) and (((c = Ord('`')) and (Ch(ind + 1) = c) and (Ch(ind + 2) = c)) or
      ((c = Ord('~')) and (Ch(ind + 1) = c) and (Ch(ind + 2) = c))) then begin
-    for i := 0 to n - 1 do begin cl.a[i].fl := 0; cl.a[i].fg := MD_CODE_FG; cl.a[i].bg := MD_CODE_BG; end;
+    for i := 0 to n - 1 do begin cl.a[i].fl := 0; cl.a[i].rl := RL_CODE; cl.a[i].fg := MD_CODE_FG; cl.a[i].bg := MD_CODE_BG; end;
     Exit;
   end;
 
@@ -555,7 +594,7 @@ begin
     if (hn <= 6) and ((j >= n) or (cl.a[j].ch = 32)) then begin
       for k := ind to j - 1 do kill[k] := True;
       if j < n then kill[j] := True;
-      baseFg := MD_HEAD_FG;
+      baseFg := MD_HEAD_FG; baseRl := RL_HEAD;
       i := j;
     end;
   end else if c = Ord('>') then begin
@@ -564,16 +603,16 @@ begin
       kill[k] := True; Inc(k);
       if (k < n) and (cl.a[k].ch = 32) then begin kill[k] := True; Inc(k); end;
     end;
-    baseFg := MD_QUOTE_FG;
+    baseFg := MD_QUOTE_FG; baseRl := RL_QUOTE;
     i := k;
   end else if ((c = Ord('-')) or (c = Ord('*')) or (c = Ord('+'))) and (Ch(ind + 1) = 32) then begin
-    cl.a[ind].ch := 7; cl.a[ind].fg := MD_BULLET_FG;
+    cl.a[ind].ch := 7; cl.a[ind].u := $2022; cl.a[ind].rl := RL_BULLET; cl.a[ind].fg := MD_BULLET_FG;
     i := ind + 2;
   end else if (c >= 48) and (c <= 57) then begin
     j := ind;
     while (j < n) and (cl.a[j].ch >= 48) and (cl.a[j].ch <= 57) do Inc(j);
     if (j < n) and (j - ind <= 9) and ((cl.a[j].ch = Ord('.')) or (cl.a[j].ch = Ord(')'))) and (Ch(j + 1) = 32) then begin
-      for k := ind to j do cl.a[k].fg := MD_BULLET_FG;
+      for k := ind to j do begin cl.a[k].fg := MD_BULLET_FG; cl.a[k].rl := RL_BULLET; end;
       i := j + 2;
     end;
   end;
@@ -654,6 +693,11 @@ begin
   for i := 0 to n - 1 do begin
     if kill[i] then Continue;
     if (baseFg >= 0) and (cl.a[i].fg < 0) then cl.a[i].fg := baseFg;
+    cl.a[i].rl := cl.a[i].rl or baseRl;
+    if (mf[i] and MD_CODE) <> 0 then cl.a[i].rl := cl.a[i].rl or RL_CODE;
+    if (mf[i] and MD_LINK) <> 0 then cl.a[i].rl := cl.a[i].rl or RL_LINK;
+    if (mf[i] and MD_BOLD) <> 0 then cl.a[i].rl := cl.a[i].rl or RL_BOLD;
+    if (mf[i] and MD_ITAL) <> 0 then cl.a[i].rl := cl.a[i].rl or RL_ITAL;
     if (mf[i] and MD_CODE) <> 0 then begin
       cl.a[i].fl := 0; cl.a[i].fg := MD_CODE_FG; cl.a[i].bg := MD_CODE_BG;
     end else if (mf[i] and MD_LINK) <> 0 then cl.a[i].fg := MD_LINK_FG
@@ -1588,24 +1632,27 @@ begin
   until False;
 end;
 
-procedure TViewer.Render(y0, h, w: Integer; const o: TOpts; f: PFind; active: Boolean);
+procedure TViewer.Layout(w, content: Integer; const o: TOpts; f: PFind);
 begin
-  RenderInner(y0, h, w, o, f, active);
-  if MaybeReload then RenderInner(y0, h, w, o, f, active);
+  LayoutOnce(w, content, o, f);
+  if MaybeReload then LayoutOnce(w, content, o, f);
 end;
 
-procedure TViewer.RenderInner(y0, h, w: Integer; const o: TOpts; f: PFind; active: Boolean);
-var
-  ruler: Boolean;
-  content, y, x, n, sf, sb, pct, tlen, plen: Integer;
-  nm, s, a, b, p: string;
+procedure TViewer.Render(y0, h, w: Integer; const o: TOpts; f: PFind; active: Boolean);
 begin
-  ruler := o.ruler and not hex and (h > 3);
-  content := h - 1;
+  Layout(w, h - 1, o, f);
+  PaintInner(y0, h, w, o, active);
+end;
+
+procedure TViewer.LayoutOnce(w, content: Integer; const o: TOpts; f: PFind);
+var
+  n: Integer;
+begin
   if content < 0 then content := 0;
+  hasRuler := o.ruler and not hex and (content > 2);
   vw := w;
   vh := content;
-  if ruler then Dec(vh);
+  if hasRuler then Dec(vh);
   if vh < 1 then vh := 1;
   { keep the view legal after resizes / option changes }
   if hex or not o.wrap then begin
@@ -1616,9 +1663,19 @@ begin
     n := RowsOf(top, o);
     if sub > n - 1 then sub := n - 1;
   end;
+  if hex then LayoutHex(o, f) else LayoutText(w, o, f);
+end;
+
+procedure TViewer.PaintInner(y0, h, w: Integer; const o: TOpts; active: Boolean);
+var
+  content, y, x, n, sf, sb, pct, tlen, plen: Integer;
+  nm, s, a, b, p: string;
+begin
+  content := h - 1;
+  if content < 0 then content := 0;
   for y := y0 + 1 to y0 + h - 1 do ScrFill(0, y, w, 32, o.textFg, o.textBg);
   y := y0 + 1;
-  if ruler then begin
+  if hasRuler then begin
     for x := 0 to w - 1 do begin
       n := col + x + 1;
       if n mod 10 = 0 then ScrPut(x, y, Ord('0') + (n div 10) mod 10, 11, o.textBg)
@@ -1627,7 +1684,7 @@ begin
     end;
     Inc(y);
   end;
-  if hex then RenderHex(y, w, o, f) else RenderText(y, w, o, f);
+  if hex then PaintHex(y, w, o) else PaintText(y, w, o);
 
   { top status line }
   if active then begin sf := o.statFg; sb := o.statBg; end else begin sf := 15; sb := 7; end;
@@ -1649,39 +1706,20 @@ begin
   if w > tlen + plen + 2 then ScrPuts(w - plen - 1, y0, p, sf, sb);
 end;
 
-procedure TViewer.RenderText(y0, w: Integer; const o: TOpts; f: PFind);
-
-  { colours for a cell that carries bold / underline / reverse or explicit colours }
-  procedure StyleColors(const c: TCl; var fg, bg: Byte);
-  var
-    t: Byte;
-  begin
-    if c.fg >= 0 then fg := c.fg;
-    if c.bg >= 0 then bg := c.bg;
-    if (c.fl and (SF_BOLD or SF_UL)) <> 0 then begin
-      if c.fg >= 0 then begin
-        if (c.fl and SF_BOLD) <> 0 then fg := fg or 8;
-      end else if (c.fl and SF_BOLD) = 0 then fg := UL_FG
-      else if (c.fl and SF_UL) = 0 then fg := BOLD_FG
-      else fg := BOLDUL_FG;
-    end;
-    if (c.fl and SF_REV) <> 0 then begin
-      t := fg and 7; fg := bg; bg := t;
-    end;
-  end;
-
+procedure TViewer.LayoutText(w: Integer; const o: TOpts; f: PFind);
 var
-  n, line, sub0, row, lastLine, nrows, from, x, y, i: Integer;
+  n, line, sub0, row, lastLine, nrows, from, x, i, k: Integer;
   cl: TCellList;
   ls, le: Int64;
   isMarked, hl: Boolean;
   ms: TMatchArr;
-  tf, tb, fg, bg: Byte;
   c: TCl;
 begin
   n := NLines;
   line := top; sub0 := sub; row := 0; lastLine := top;
   maxW := 0;
+  nvrows := 0;
+  if Length(vrows) < vh then SetLength(vrows, vh);
   SetLength(cl.a, 256);
   while (row < vh) and (line < n) do begin
     LineCells(line, o, cl);
@@ -1694,21 +1732,23 @@ begin
       if nrows < 1 then nrows := 1;
     end else nrows := 1;
     while (sub0 < nrows) and (row < vh) do begin
-      y := y0 + row;
       if o.wrap then from := sub0 * w else from := col;
-      if isMarked then begin tf := o.textBg; tb := o.textFg; end else begin tf := o.textFg; tb := o.textBg; end;
-      if isMarked then ScrFill(0, y, w, 32, tf, tb);
-      for x := 0 to w - 1 do begin
-        if from + x >= cl.n then Break;
+      k := cl.n - from;
+      if k > w then k := w;
+      if k < 0 then k := 0;
+      vrows[row].line := line;
+      vrows[row].marked := isMarked;
+      vrows[row].n := k;
+      if Length(vrows[row].cell) < k then SetLength(vrows[row].cell, k);
+      for x := 0 to k - 1 do begin
         c := cl.a[from + x];
         hl := False;
         for i := 0 to High(ms) do
           if (c.src >= ms[i].start) and (c.src < ms[i].start + ms[i].len) then begin hl := True; Break; end;
-        if hl then begin fg := o.findFg; bg := o.findBg; end else begin
-          fg := tf; bg := tb;
-          if (c.fl <> 0) or (c.fg >= 0) or (c.bg >= 0) then StyleColors(c, fg, bg);
-        end;
-        ScrPut(x, y, c.ch, fg, bg);
+        vrows[row].cell[x].ch := c.ch; vrows[row].cell[x].u := c.u;
+        vrows[row].cell[x].fl := c.fl; vrows[row].cell[x].rl := c.rl;
+        vrows[row].cell[x].fg := c.fg; vrows[row].cell[x].bg := c.bg;
+        vrows[row].cell[x].hit := hl; vrows[row].cell[x].src := base + c.src;
       end;
       Inc(row);
       Inc(sub0);
@@ -1716,6 +1756,8 @@ begin
     lastLine := line;
     if sub0 >= nrows then begin Inc(line); sub0 := 0; end else Break;
   end;
+  nvrows := row;
+  nhrows := 0;
   atEof := (line >= n) and AtEnd;
   byOffset := Windowed;
   if byOffset then begin
@@ -1728,22 +1770,66 @@ begin
   if n = 0 then botOff := base else botOff := base + LineEndFull(lastLine);
 end;
 
-procedure TViewer.RenderHex(y0, w: Integer; const o: TOpts; f: PFind);
+procedure TViewer.PaintText(y0, w: Integer; const o: TOpts);
+
+  { colours for a cell that carries bold / underline / reverse or explicit colours }
+  procedure StyleColors(const c: TVCell; var fg, bg: Byte);
+  var
+    t: Byte;
+  begin
+    if c.fg >= 0 then fg := c.fg;
+    if c.bg >= 0 then bg := c.bg;
+    if (c.fl and (SF_BOLD or SF_UL or SF_ITAL)) <> 0 then begin
+      if c.fg >= 0 then begin
+        if (c.fl and SF_BOLD) <> 0 then fg := fg or 8;
+      end else if (c.fl and SF_BOLD) = 0 then fg := UL_FG
+      else if (c.fl and (SF_UL or SF_ITAL)) = 0 then fg := BOLD_FG
+      else fg := BOLDUL_FG;
+    end;
+    if (c.fl and SF_REV) <> 0 then begin
+      t := fg and 7; fg := bg; bg := t;
+    end;
+  end;
+
 var
-  rows, len, e, r, y, j, i, k: Integer;
-  off, absOff: Int64;
-  b: Byte;
+  r, x, y: Integer;
+  tf, tb, fg, bg: Byte;
+  c: TVCell;
+begin
+  for r := 0 to nvrows - 1 do begin
+    y := y0 + r;
+    if vrows[r].marked then begin tf := o.textBg; tb := o.textFg; end else begin tf := o.textFg; tb := o.textBg; end;
+    if vrows[r].marked then ScrFill(0, y, w, 32, tf, tb);
+    for x := 0 to vrows[r].n - 1 do begin
+      c := vrows[r].cell[x];
+      if c.hit then begin fg := o.findFg; bg := o.findBg; end else begin
+        fg := tf; bg := tb;
+        if (c.fl <> 0) or (c.fg >= 0) or (c.bg >= 0) then StyleColors(c, fg, bg);
+      end;
+      ScrPut(x, y, c.ch, fg, bg);
+    end;
+  end;
+end;
+
+function TViewer.HexLabel(absOff: Int64): string;
+begin
+  if fileLen > $FFFFFF then Result := IntToHex(absOff, 8) else Result := IntToHex(absOff, 6);
+end;
+
+procedure TViewer.LayoutHex(const o: TOpts; f: PFind);
+var
+  rows, len, e, r, j, i, k: Integer;
+  off: Int64;
   ms: TMatchArr;
-  fg, bg, afg, abg: Byte;
-  hx, lab: string;
-  hl: Boolean;
 begin
   rows := NRowsHex;
   len := Length(data);
   e := top + vh;
   if e > rows then e := rows;
+  nhrows := 0;
+  nvrows := 0;
+  if Length(hrows) < vh then SetLength(hrows, vh);
   for r := top to e - 1 do begin
-    y := y0 + r - top;
     off := Int64(r) * 16;
     if (f <> nil) and (f^.re <> nil) then begin
       { a regex can't be matched row by row, so only the last hit is highlighted }
@@ -1754,26 +1840,19 @@ begin
         ms[0].len := lastLen;
       end;
     end else if f <> nil then ms := Matches(f^, off, off + 16) else SetLength(ms, 0);
-    absOff := base + off;
-    if fileLen > $FFFFFF then lab := IntToHex(absOff, 8) else lab := IntToHex(absOff, 6);
-    ScrPuts(0, y, lab, o.textFg, o.textBg);
+    hrows[nhrows].off := base + off;
+    hrows[nhrows].n := 0;
     for j := 0 to 15 do begin
       i := off + j;
       if i >= len then Break;
-      b := data[i];
-      if Marked(i) then begin fg := o.textBg; bg := o.textFg; end else begin fg := o.textFg; bg := o.textBg; end;
-      hl := False;
+      hrows[nhrows].b[j] := data[i];
+      hrows[nhrows].marked[j] := Marked(i);
+      hrows[nhrows].hit[j] := False;
       for k := 0 to High(ms) do
-        if (i >= ms[k].start) and (i < ms[k].start + ms[k].len) then begin hl := True; Break; end;
-      if hl then begin fg := o.findFg; bg := o.findBg; end;
-      hx := IntToHex(b, 2);
-      ScrPuts(HEX_X + j * 3, y, hx, fg, bg);
-      if j = 7 then ScrPut(HEX_X + j * 3 + 2, y, Ord('-'), o.textFg, o.textBg);
-      { ASCII column: control characters are drawn inverse, as in the DOS original }
-      afg := fg; abg := bg;
-      if ((b < 32) or (b = 127)) and (fg = o.textFg) and (bg = o.textBg) then begin afg := o.textBg; abg := o.textFg; end;
-      if b = 0 then ScrPut(ASC_X + j, y, 32, afg, abg) else ScrPut(ASC_X + j, y, b, afg, abg);
+        if (i >= ms[k].start) and (i < ms[k].start + ms[k].len) then begin hrows[nhrows].hit[j] := True; Break; end;
+      Inc(hrows[nhrows].n);
     end;
+    Inc(nhrows);
   end;
   atEof := (top + vh >= rows) and AtEnd;
   byOffset := False;
@@ -1785,6 +1864,29 @@ begin
     botOff := base + i;
   end;
   maxW := 0;
+end;
+
+procedure TViewer.PaintHex(y0, w: Integer; const o: TOpts);
+var
+  r, y, j: Integer;
+  b: Byte;
+  fg, bg, afg, abg: Byte;
+begin
+  for r := 0 to nhrows - 1 do begin
+    y := y0 + r;
+    ScrPuts(0, y, HexLabel(hrows[r].off), o.textFg, o.textBg);
+    for j := 0 to hrows[r].n - 1 do begin
+      b := hrows[r].b[j];
+      if hrows[r].marked[j] then begin fg := o.textBg; bg := o.textFg; end else begin fg := o.textFg; bg := o.textBg; end;
+      if hrows[r].hit[j] then begin fg := o.findFg; bg := o.findBg; end;
+      ScrPuts(HEX_X + j * 3, y, IntToHex(b, 2), fg, bg);
+      if j = 7 then ScrPut(HEX_X + j * 3 + 2, y, Ord('-'), o.textFg, o.textBg);
+      { ASCII column: control characters are drawn inverse, as in the DOS original }
+      afg := fg; abg := bg;
+      if ((b < 32) or (b = 127)) and (fg = o.textFg) and (bg = o.textBg) then begin afg := o.textBg; abg := o.textFg; end;
+      if b = 0 then ScrPut(ASC_X + j, y, 32, afg, abg) else ScrPut(ASC_X + j, y, b, afg, abg);
+    end;
+  end;
 end;
 
 end.
