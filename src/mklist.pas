@@ -5,7 +5,7 @@ program mklist;
 
 uses
   SysUtils, Classes, {$IFDEF UNIX} BaseUnix, termio, {$ENDIF} {$IFDEF WINDOWS} Windows, {$ENDIF}
-  Video, uOpts, uSpool, uKeys, uApp;
+  Video, uOpts, uSpool, uKeys, uApp, uSession;
 
 const
   VERSION = '0.1.0';

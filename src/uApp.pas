@@ -5,7 +5,7 @@ unit uApp;
 interface
 
 uses SysUtils, Classes, RegExpr, Video, {$IFDEF UNIX} BaseUnix, Unix, termio, {$ENDIF}
-     uOpts, uCP437, uScreen, uViewer, uSpool, uKeys;
+     uOpts, uCP437, uScreen, uViewer, uSpool, uKeys, uSession;
 
 type
   TMode = (mNormal, mInput, mHelp, mMenu, mToggles);
@@ -18,28 +18,20 @@ type
 
   TApp = class
   public
-    opts: TOpts;
+    ses: TSession;
     constructor Create(AFiles: TStringList; const AMenuDir: string; AHex: Boolean; AMem: Int64;
                        ASpool: TSpool);
     procedure Run;
     procedure Finish;
     function ExitClear: Boolean;
   private
-    wins: array of TViewer;
-    active: Integer;
-    files: TStringList;
-    spool: TSpool;
-    forceHex: Boolean;
     mode: TMode;
     helpPage: Integer;
     msg: string;
-    hasFind: Boolean;
-    find: TFind;
     input: string;
     cursor: Integer;        { byte index, 0-based }
     quit: TQuit;
     shellReq: Boolean;
-    positions, history: TStringList;
     histPos: Integer;
     draft: string;
     menuDir: string;
@@ -68,7 +60,6 @@ type
     procedure Exec(const s: string);
     procedure NewFind(const text: string; ci: Boolean);
     procedure NewRegex(const pat: string; ci: Boolean);
-    procedure SetFind(const f: TFind);
     procedure NewBytes(const arg: string);
     procedure DoFind(fwd: Boolean);
     procedure ToggleFollow;
@@ -86,8 +77,6 @@ type
     procedure RunShell;
     procedure Tick(var changed: Boolean);
   end;
-
-function ExpandSpec(const spec: string; files: TStringList): Integer;
 
 implementation
 
@@ -163,61 +152,6 @@ begin
   if c = other then c := (c + 1) mod modulus;
 end;
 
-{ DOS-style wildcard match (* and ?), case-insensitive. }
-function Wild(const pat, name: string; pi, ni: Integer): Boolean;
-begin
-  if pi > Length(pat) then Exit(ni > Length(name));
-  if pat[pi] = '*' then begin
-    Result := False;
-    while ni <= Length(name) + 1 do begin
-      if Wild(pat, name, pi + 1, ni) then Exit(True);
-      Inc(ni);
-    end;
-    Exit;
-  end;
-  if ni > Length(name) then Exit(False);
-  if (pat[pi] = '?') or (LowerCase(pat[pi]) = LowerCase(name[ni])) then
-    Result := Wild(pat, name, pi + 1, ni + 1)
-  else
-    Result := False;
-end;
-
-procedure SortStrings(sl: TStringList);
-begin
-  sl.CaseSensitive := False;
-  sl.Sort;
-end;
-
-{ Expand a file spec (wildcards and directories) into a sorted list of paths; returns the count. }
-function ExpandSpec(const spec: string; files: TStringList): Integer;
-var
-  sr: TSearchRec;
-  dir, pat, nm: string;
-  tmp: TStringList;
-  i: Integer;
-begin
-  tmp := TStringList.Create;
-  try
-    if (Pos('*', spec) > 0) or (Pos('?', spec) > 0) or DirectoryExists(spec) then begin
-      if DirectoryExists(spec) then begin dir := IncludeTrailingPathDelimiter(spec); pat := '*'; end
-      else begin dir := ExtractFilePath(spec); pat := ExtractFileName(spec); end;
-      if FindFirst(dir + '*', faAnyFile, sr) = 0 then begin
-        repeat
-          nm := sr.Name;
-          if ((sr.Attr and faDirectory) = 0) and Wild(pat, nm, 1, 1) then tmp.Add(dir + nm);
-        until FindNext(sr) <> 0;
-        FindClose(sr);
-      end;
-      SortStrings(tmp);
-    end else
-      tmp.Add(spec);
-    for i := 0 to tmp.Count - 1 do files.Add(tmp[i]);
-    Result := tmp.Count;
-  finally
-    tmp.Free;
-  end;
-end;
-
 function Utf8PrevStart(const s: string; idx: Integer): Integer;
 { idx is a 1-based byte index; returns the start of the character before it }
 begin
@@ -242,135 +176,27 @@ end;
 
 constructor TApp.Create(AFiles: TStringList; const AMenuDir: string; AHex: Boolean; AMem: Int64;
                         ASpool: TSpool);
-var
-  d: string;
-  sl: TStringList;
 begin
   inherited Create;
-  OptsDefault(opts);
-  OptsLoad(opts);
-  if AMem > 0 then opts.maxMem := AMem;
-  files := AFiles;
-  spool := ASpool;
-  forceHex := AHex;
-  active := 0;
+  ses := TSession.Create(AFiles, AHex, AMem, ASpool);
   mode := mNormal;
   quit := qNone;
   histPos := -1;
-  positions := TStringList.Create;
-  history := TStringList.Create;
-  d := ConfigDir;
-  if d <> '' then begin
-    d := IncludeTrailingPathDelimiter(d);
-    if FileExists(d + 'positions.txt') then try positions.LoadFromFile(d + 'positions.txt'); except end;
-    if FileExists(d + 'history.txt') then try history.LoadFromFile(d + 'history.txt'); except end;
-  end;
-  SetLength(wins, 1);
-  wins[0] := TViewer.Create;
-  if files.Count > 0 then begin
-    wins[0].Free;
-    wins[0] := OpenViewer(0);
+  SetLength(ses.wins, 1);
+  ses.wins[0] := TViewer.Create;
+  if ses.files.Count > 0 then begin
+    ses.wins[0].Free;
+    ses.wins[0] := OpenViewer(0);
   end else begin
     if AMenuDir <> '' then MenuLoad(AMenuDir) else MenuLoad(GetCurrentDir);
     mode := mMenu;
   end;
   lastInput := GetTickCount64;
-  sl := nil;
 end;
 
 function TApp.ExitClear: Boolean;
 begin
   Result := quit = qClear;
-end;
-
-function PosKey(const p: string): string;
-begin
-  Result := ExpandFileName(p);
-end;
-
-function TApp.OpenViewer(idx: Integer): TViewer;
-var
-  v: TViewer;
-  i, p: Integer;
-  key: string;
-  off: Int64;
-begin
-  v := TViewer.Create;
-  try
-    v.OpenFile(files[idx], opts.maxMem);
-  except
-    v.Free;
-    raise;
-  end;
-  if (spool <> nil) and (spool.path = files[idx]) then begin
-    v.MakeStream('(stdin)');
-    Exit(v);
-  end;
-  if opts.remember then begin
-    key := PosKey(v.path);
-    for i := positions.Count - 1 downto 0 do begin
-      p := Pos(#9, positions[i]);
-      if (p > 0) and (Copy(positions[i], p + 1, MaxInt) = key) then begin
-        off := StrToInt64Def(Copy(positions[i], 1, p - 1), 0);
-        if off > 0 then begin
-          if off > v.fileLen - 1 then off := v.fileLen - 1;
-          if off < 0 then off := 0;
-          v.GotoOff(off, opts);
-        end;
-        Break;
-      end;
-    end;
-  end;
-  if v.LooksBinary and not forceHex then begin
-    v.ToggleHex;
-    msg := 'Binary file - hex mode (Alt-H for text)';
-  end;
-  if forceHex and not v.hex then v.ToggleHex;
-  Result := v;
-end;
-
-{ Note where the user was in window w so the next session can return there. }
-procedure TApp.RememberPos(w: Integer);
-var
-  v: TViewer;
-  key: string;
-  i, p: Integer;
-begin
-  v := wins[w];
-  if (not opts.remember) or v.isStream or (v.path = '') then Exit;
-  key := PosKey(v.path);
-  for i := positions.Count - 1 downto 0 do begin
-    p := Pos(#9, positions[i]);
-    if (p > 0) and (Copy(positions[i], p + 1, MaxInt) = key) then positions.Delete(i);
-  end;
-  positions.Add(IntToStr(v.CurTopOff) + #9 + key);
-  while positions.Count > 300 do positions.Delete(0);
-end;
-
-{ Save positions and history; call once when the program is exiting. }
-procedure TApp.Finish;
-var
-  d: string;
-  i: Integer;
-  h: TStringList;
-begin
-  for i := 0 to High(wins) do RememberPos(i);
-  d := ConfigDir;
-  if d = '' then Exit;
-  try
-    ForceDirectories(d);
-    d := IncludeTrailingPathDelimiter(d);
-    positions.SaveToFile(d + 'positions.txt');
-    h := TStringList.Create;
-    try
-      for i := History.Count - 200 to History.Count - 1 do
-        if i >= 0 then h.Add(history[i]);
-      h.SaveToFile(d + 'history.txt');
-    finally
-      h.Free;
-    end;
-  except
-  end;
 end;
 
 { ---------------------------------------------------------------- input }
@@ -395,14 +221,6 @@ begin
 end;
 {$ENDIF}
 
-procedure TApp.Tick(var changed: Boolean);
-var
-  i: Integer;
-begin
-  for i := 0 to High(wins) do
-    if wins[i].Refresh(opts) then changed := True;
-end;
-
 { Wait for a key. Returns True with the key, or False when the screen should just be redrawn
   (new data arrived, the terminal was resized, or the screen saver kicked in). }
 function TApp.WaitInput(out k: TKey): Boolean;
@@ -421,16 +239,16 @@ begin
     CheckResize;
     if (sw <> ScreenWidth) or (sh <> ScreenHeight) then Exit(False);
     grew := False;
-    if (spool <> nil) and not spool.done then begin
-      if spool.Pump then grew := True;
+    if (ses.spool <> nil) and not ses.spool.done then begin
+      if ses.spool.Pump then grew := True;
       pending := True;
-      for i := 0 to High(wins) do
-        if wins[i].isStream then wins[i].streamDone := spool.done;
+      for i := 0 to High(ses.wins) do
+        if ses.wins[i].isStream then ses.wins[i].streamDone := ses.spool.done;
     end else begin
       pending := False;
-      for i := 0 to High(wins) do
-        if wins[i].isStream and not wins[i].streamDone then begin
-          wins[i].streamDone := True;
+      for i := 0 to High(ses.wins) do
+        if ses.wins[i].isStream and not ses.wins[i].streamDone then begin
+          ses.wins[i].streamDone := True;
           grew := True;
         end;
     end;
@@ -441,7 +259,7 @@ begin
       Tick(changed);
       if changed then Exit(False);
     end;
-    if opts.saver and not blank and (GetTickCount64 - lastInput > 300000) then begin
+    if ses.opts.saver and not blank and (GetTickCount64 - lastInput > 300000) then begin
       blank := True;
       Exit(False);
     end;
@@ -480,7 +298,7 @@ begin
         UpdateScreen(True);
       end else begin
         OnKey(k);
-        if not opts.keyAhead then KeysFlush;
+        if not ses.opts.keyAhead then KeysFlush;
       end;
     end;
     if shellReq then begin
@@ -522,7 +340,7 @@ var
   t: string;
   fg, bg: Byte;
 begin
-  fg := opts.statFg; bg := opts.statBg;
+  fg := ses.opts.statFg; bg := ses.opts.statBg;
   for r := 0 to h - 1 do ScrFill(x, y + r, w, 32, fg, bg);
   for i := 1 to w - 2 do begin
     ScrPut(x + i, y, $CD, fg, bg);
@@ -560,8 +378,8 @@ begin
   for row := 0 to High(rows) do begin
     if row >= ScreenHeight - 1 then Break;
     l := rows[row];
-    if (Pos('KEYS', l) > 0) or (Pos('NAVIGATION', l) > 0) then fg := 14 else fg := opts.textFg;
-    ScrPuts(0, row, l, fg, opts.textBg);
+    if (Pos('KEYS', l) > 0) or (Pos('NAVIGATION', l) > 0) then fg := 14 else fg := ses.opts.textFg;
+    ScrPuts(0, row, l, fg, ses.opts.textBg);
   end;
 end;
 
@@ -581,7 +399,7 @@ begin
     i := menuScroll + r;
     if i > High(menuEntries) then Break;
     e := menuEntries[i];
-    if i = menuSel then begin f := opts.statBg; b := opts.statFg; end else begin f := opts.statFg; b := opts.statBg; end;
+    if i = menuSel then begin f := ses.opts.statBg; b := ses.opts.statFg; end else begin f := ses.opts.statFg; b := ses.opts.statBg; end;
     if e.dir then size := '<DIR>' else size := IntToStr(e.size);
     namew := w - 4 - 12;
     ScrFill(x + 1, y + 1 + r, w - 2, 32, f, b);
@@ -597,36 +415,36 @@ var
   i, w, h, x, y: Integer;
   hb: string;
 begin
-  v := wins[active];
-  case opts.hibit of
+  v := ses.wins[ses.active];
+  case ses.opts.hibit of
     1: hb := '7 (strip)';
     2: hb := '* (filter)';
   else hb := '8 (all)';
   end;
   SetLength(lines, 16);
   lines[0] := 'Hex mode ........ ' + OnOff(v.hex) + '   (Alt-H)';
-  lines[1] := 'Wrap long lines . ' + OnOff(opts.wrap) + '   (W)';
-  lines[2] := 'Tabs ............ ' + OnOff(opts.tabs) + '   (Alt-T)';
-  lines[3] := 'Ruler ........... ' + OnOff(opts.ruler) + '   (Alt-R)';
-  lines[4] := 'Junk filter ..... ' + OnOff(opts.junk) + '   (Alt-J)';
+  lines[1] := 'Wrap long lines . ' + OnOff(ses.opts.wrap) + '   (W)';
+  lines[2] := 'Tabs ............ ' + OnOff(ses.opts.tabs) + '   (Alt-T)';
+  lines[3] := 'Ruler ........... ' + OnOff(ses.opts.ruler) + '   (Alt-R)';
+  lines[4] := 'Junk filter ..... ' + OnOff(ses.opts.junk) + '   (Alt-J)';
   lines[5] := 'Hi-bit filter ... ' + hb + '   (7/8/*)';
-  lines[6] := 'Key ahead ....... ' + OnOff(opts.keyAhead) + '   (Alt-K)';
-  lines[7] := 'Preloading ...... ' + OnOff(opts.preload) + '   (Alt-L)';
-  lines[8] := 'Screen saving ... ' + OnOff(opts.saver) + '   (Alt-N)';
-  lines[9] := 'Sharing ......... ' + OnOff(opts.sharing) + '   (Alt-S)';
-  lines[10] := 'Printer ......... ' + OnOff(opts.printer) + '   (P)';
-  lines[11] := 'Max memory ..... ' + FmtSize(opts.maxMem) + '   (mem SIZE)';
+  lines[6] := 'Key ahead ....... ' + OnOff(ses.opts.keyAhead) + '   (Alt-K)';
+  lines[7] := 'Preloading ...... ' + OnOff(ses.opts.preload) + '   (Alt-L)';
+  lines[8] := 'Screen saving ... ' + OnOff(ses.opts.saver) + '   (Alt-N)';
+  lines[9] := 'Sharing ......... ' + OnOff(ses.opts.sharing) + '   (Alt-S)';
+  lines[10] := 'Printer ......... ' + OnOff(ses.opts.printer) + '   (P)';
+  lines[11] := 'Max memory ..... ' + FmtSize(ses.opts.maxMem) + '   (mem SIZE)';
   lines[12] := 'Follow (tail) ... ' + OnOff(v.follow) + '   (f)';
-  lines[13] := 'Remember pos .... ' + OnOff(opts.remember) + '   (remember)';
-  lines[14] := 'ANSI/man codes .. ' + OnOff(opts.ansi) + '   (Alt-Q)';
-  lines[15] := 'Markdown (.md) .. ' + OnOff(opts.md) + '   (md)';
+  lines[13] := 'Remember pos .... ' + OnOff(ses.opts.remember) + '   (remember)';
+  lines[14] := 'ANSI/man codes .. ' + OnOff(ses.opts.ansi) + '   (Alt-Q)';
+  lines[15] := 'Markdown (.md) .. ' + OnOff(ses.opts.md) + '   (md)';
   w := 50;
   h := Length(lines) + 2;
   if (ScreenWidth < w) or (ScreenHeight < h + 1) then Exit;
   x := (ScreenWidth - w) div 2;
   y := (ScreenHeight - 1 - h) div 2;
   Boxed(x, y, w, h, 'Toggles');
-  for i := 0 to High(lines) do ScrPuts(x + 3, y + 1 + i, lines[i], opts.statFg, opts.statBg);
+  for i := 0 to High(lines) do ScrPuts(x + 3, y + 1 + i, lines[i], ses.opts.statFg, ses.opts.statBg);
 end;
 
 procedure TApp.Draw;
@@ -638,36 +456,36 @@ var
   fp: PFind;
 begin
   w := ScreenWidth; h := ScreenHeight;
-  ScrClear(opts.textFg, opts.textBg);
+  ScrClear(ses.opts.textFg, ses.opts.textBg);
   if h < 3 then Exit;
   body := h - 1;
   hasBottom := False;
-  if hasFind then fp := @find else fp := nil;
+  if ses.hasFind then fp := @ses.find else fp := nil;
   if mode = mHelp then begin
     DrawHelp;
     bottomMsg := '*** Help ' + IntToStr(helpPage + 1) + '/2 - any key ***';
     hasBottom := True;
   end else begin
-    if Length(wins) = 1 then
-      wins[0].Render(0, body, w, opts, fp, True)
+    if Length(ses.wins) = 1 then
+      ses.wins[0].Render(0, body, w, ses.opts, fp, True)
     else begin
       h1 := body div 2;
-      for i := 0 to High(wins) do
-        if i = 0 then wins[i].Render(0, h1, w, opts, fp, i = active)
-        else wins[i].Render(h1, body - h1, w, opts, fp, i = active);
+      for i := 0 to High(ses.wins) do
+        if i = 0 then ses.wins[i].Render(0, h1, w, ses.opts, fp, i = ses.active)
+        else ses.wins[i].Render(h1, body - h1, w, ses.opts, fp, i = ses.active);
     end;
   end;
   if mode = mMenu then DrawMenu;
   if mode = mToggles then DrawToggles;
   { bottom command line }
   y := h - 1;
-  ScrFill(0, y, w, 32, opts.statFg, opts.statBg);
-  ScrPuts(0, y, 'Command►', opts.statFg, opts.statBg);
+  ScrFill(0, y, w, 32, ses.opts.statFg, ses.opts.statBg);
+  ScrPuts(0, y, 'Command►', ses.opts.statFg, ses.opts.statBg);
   hintX := w - Utf8Len(KEYS_HINT);
   if mode = mInput then
-    ScrPutsN(8, y, input, w - 9, opts.statFg, opts.statBg)
+    ScrPutsN(8, y, input, w - 9, ses.opts.statFg, ses.opts.statBg)
   else begin
-    v := wins[active];
+    v := ses.wins[ses.active];
     if hasBottom then text := bottomMsg
     else if msg <> '' then text := msg
     else if v.follow then text := '*** Following - f to stop ***'
@@ -675,8 +493,8 @@ begin
       if v.InputPending then text := '*** Waiting for input ***' else text := '*** End-of-file ***';
     end else text := '';
     if hintX >= 28 then room := hintX - 13 else room := w - 13;
-    ScrPutsN(13, y, text, room, opts.statFg, opts.statBg);
-    if hintX >= 28 then ScrPuts(hintX, y, KEYS_HINT, opts.statFg, opts.statBg);
+    ScrPutsN(13, y, text, room, ses.opts.statFg, ses.opts.statBg);
+    if hintX >= 28 then ScrPuts(hintX, y, KEYS_HINT, ses.opts.statFg, ses.opts.statBg);
   end;
 end;
 
@@ -717,7 +535,7 @@ begin
   if histPos < 0 then begin
     if not up then Exit;
     draft := input;
-    i := history.Count;
+    i := ses.history.Count;
   end else i := histPos;
   repeat
     if up then begin
@@ -725,15 +543,15 @@ begin
       Dec(i);
     end else begin
       Inc(i);
-      if i >= history.Count then begin
+      if i >= ses.history.Count then begin
         histPos := -1;
         SetInput(draft);
         Exit;
       end;
     end;
-    if Copy(history[i], 1, Length(draft)) = draft then begin
+    if Copy(ses.history[i], 1, Length(draft)) = draft then begin
       histPos := i;
-      SetInput(history[i]);
+      SetInput(ses.history[i]);
       Exit;
     end;
   until False;
@@ -749,7 +567,7 @@ begin
     kEnter: begin
       s := input;
       mode := mNormal;
-      if (Trim(s) <> '') and ((history.Count = 0) or (history[history.Count - 1] <> s)) then history.Add(s);
+      if (Trim(s) <> '') and ((ses.history.Count = 0) or (ses.history[ses.history.Count - 1] <> s)) then ses.history.Add(s);
       Exec(s);
     end;
     kBack:
@@ -783,7 +601,7 @@ var
   page: Integer;
 begin
   msg := '';
-  v := wins[active];
+  v := ses.wins[ses.active];
   page := v.vh;
   if page < 1 then page := 1;
   case k.kind of
@@ -791,16 +609,16 @@ begin
     kF: FKey(k.n);
     kAlt: AltKey(k.ch);
     kChar: PlainKey(k.ch);
-    kUp: begin v.follow := False; v.Up(1, opts); end;
-    kDown: v.Down(1, opts);
-    kPgUp: begin v.follow := False; v.Up(page, opts); end;
-    kPgDn: v.Down(page, opts);
+    kUp: begin v.follow := False; v.Up(1, ses.opts); end;
+    kDown: v.Down(1, ses.opts);
+    kPgUp: begin v.follow := False; v.Up(page, ses.opts); end;
+    kPgDn: v.Down(page, ses.opts);
     kHome: begin v.follow := False; v.GoHome; end;
-    kEnd: v.GoEnd(opts);
+    kEnd: v.GoEnd(ses.opts);
     kLeft: if not v.hex then begin
       if v.col >= 8 then Dec(v.col, 8) else v.col := 0;
     end;
-    kRight: if (not v.hex) and (not opts.wrap) then begin
+    kRight: if (not v.hex) and (not ses.opts.wrap) then begin
       Inc(v.col, 8);
       if v.col > v.maxW - 1 then v.col := v.maxW - 1;
       if v.col < 0 then v.col := 0;
@@ -814,13 +632,13 @@ procedure TApp.FKey(n: Integer);
 begin
   case n of
     1: begin mode := mHelp; helpPage := 0; end;
-    2: Cycle(opts.findBg, opts.findFg, 8);
+    2: Cycle(ses.opts.findBg, ses.opts.findFg, 8);
     3: DoFind(True);
-    4: Cycle(opts.findFg, opts.findBg, 16);
-    5: Cycle(opts.textBg, opts.textFg, 8);
-    6: Cycle(opts.textFg, opts.textBg, 16);
-    7: Cycle(opts.statBg, opts.statFg, 8);
-    8: Cycle(opts.statFg, opts.statBg, 16);
+    4: Cycle(ses.opts.findFg, ses.opts.findBg, 16);
+    5: Cycle(ses.opts.textBg, ses.opts.textFg, 8);
+    6: Cycle(ses.opts.textFg, ses.opts.textBg, 16);
+    7: Cycle(ses.opts.statBg, ses.opts.statFg, 8);
+    8: Cycle(ses.opts.statFg, ses.opts.statBg, 16);
     9: DoFind(False);
     10: quit := qClear;
   end;
@@ -831,15 +649,15 @@ var
   v: TViewer;
   i: Integer;
 begin
-  v := wins[active];
+  v := ses.wins[ses.active];
   case LC(c) of
     'p': begin
-      opts.printer := not opts.printer;
-      if opts.printer then msg := 'Printer on' else msg := 'Printer off';
+      ses.opts.printer := not ses.opts.printer;
+      if ses.opts.printer then msg := 'Printer on' else msg := 'Printer off';
     end;
     'w': begin
-      opts.wrap := not opts.wrap;
-      for i := 0 to High(wins) do begin wins[i].col := 0; wins[i].sub := 0; end;
+      ses.opts.wrap := not ses.opts.wrap;
+      for i := 0 to High(ses.wins) do begin ses.wins[i].col := 0; ses.wins[i].sub := 0; end;
     end;
     'q': QuitNext;
     'x': quit := qClear;
@@ -847,11 +665,11 @@ begin
     ':': StartInput('');
     'f': ToggleFollow;
     'r': StartInput('re ');
-    '1': if files.Count = 0 then msg := 'No file list' else OpenInActive(0);
-    '7': opts.hibit := 1;
-    '8': opts.hibit := 0;
-    '*': opts.hibit := 2;
-    ' ': v.Down(v.vh, opts);
+    '1': if ses.files.Count = 0 then msg := 'No file list' else OpenInActive(0);
+    '7': ses.opts.hibit := 1;
+    '8': ses.opts.hibit := 0;
+    '*': ses.opts.hibit := 2;
+    ' ': v.Down(v.vh, ses.opts);
   end;
 end;
 
@@ -861,12 +679,12 @@ var
   nv: TViewer;
   off: Int64;
 begin
-  v := wins[active];
+  v := ses.wins[ses.active];
   case c of
     'a': DoFind(True);
     'b': begin v.markBot := v.botOff; msg := 'Bottom line marked'; end;
     'c': try
-           msg := 'Options saved to ' + OptsSave(opts);
+           msg := 'Options saved to ' + OptsSave(ses.opts);
          except
            on E: Exception do msg := 'Cannot save options: ' + E.Message;
          end;
@@ -876,9 +694,9 @@ begin
     'g': shellReq := True;
     'h': v.ToggleHex;
     'i': StartInput('insert ');
-    'j': opts.junk := not opts.junk;
-    'k': opts.keyAhead := not opts.keyAhead;
-    'l': opts.preload := not opts.preload;
+    'j': ses.opts.junk := not ses.opts.junk;
+    'k': ses.opts.keyAhead := not ses.opts.keyAhead;
+    'l': ses.opts.preload := not ses.opts.preload;
     'm': begin
       off := v.CurTopOff;
       v.markTop := off;
@@ -886,32 +704,32 @@ begin
       msg := 'Top line marked (bookmark set)';
     end;
     'n': begin
-      opts.saver := not opts.saver;
-      if opts.saver then msg := 'Screen saving on (5 min)' else msg := 'Screen saving off';
+      ses.opts.saver := not ses.opts.saver;
+      if ses.opts.saver then msg := 'Screen saving on (5 min)' else msg := 'Screen saving off';
     end;
     'o': StartInput('append ');
     'p': PrintMarked;
     'q': begin
-           opts.ansi := not opts.ansi;
-           if opts.ansi then msg := 'ANSI colour / man overstrike codes interpreted' else msg := 'ANSI codes shown raw';
+           ses.opts.ansi := not ses.opts.ansi;
+           if ses.opts.ansi then msg := 'ANSI colour / man overstrike codes interpreted' else msg := 'ANSI codes shown raw';
          end;
-    'r': opts.ruler := not opts.ruler;
-    's': opts.sharing := not opts.sharing;
-    't': opts.tabs := not opts.tabs;
+    'r': ses.opts.ruler := not ses.opts.ruler;
+    's': ses.opts.sharing := not ses.opts.sharing;
+    't': ses.opts.tabs := not ses.opts.tabs;
     'u': begin v.markTop := -1; v.markBot := -1; end;
     'v': OpenMenu;
     'w': begin
-      if Length(wins) = 1 then begin
+      if Length(ses.wins) = 1 then begin
         nv := TViewer.Create;
-        nv.Assign(wins[0]);
-        SetLength(wins, 2);
-        wins[1] := nv;
-        active := 1;
+        nv.Assign(ses.wins[0]);
+        SetLength(ses.wins, 2);
+        ses.wins[1] := nv;
+        ses.active := 1;
         msg := 'Two windows: Alt-W switches, Q closes one';
-      end else active := 1 - active;
+      end else ses.active := 1 - ses.active;
     end;
     'x': quit := qRestore;
-    'y': if v.bookmark >= 0 then v.GotoOff(v.bookmark, opts)
+    'y': if v.bookmark >= 0 then v.GotoOff(v.bookmark, ses.opts)
          else msg := 'No bookmark set (Alt-M marks the top line)';
     'z': mode := mToggles;
   end;
@@ -966,8 +784,8 @@ procedure TApp.OpenMenu;
 var
   d: string;
 begin
-  d := ExtractFilePath(ExpandFileName(wins[active].path));
-  if (wins[active].path = '') or (d = '') then d := GetCurrentDir;
+  d := ExtractFilePath(ExpandFileName(ses.wins[ses.active].path));
+  if (ses.wins[ses.active].path = '') or (d = '') then d := GetCurrentDir;
   MenuLoad(d);
   mode := mMenu;
 end;
@@ -1014,8 +832,8 @@ begin
       end else begin
         p := IncludeTrailingPathDelimiter(menuDir) + e.name;
         mode := mNormal;
-        idx := files.IndexOf(p);
-        if idx < 0 then idx := files.Add(p);
+        idx := ses.files.IndexOf(p);
+        if idx < 0 then idx := ses.files.Add(p);
         OpenInActive(idx);
       end;
       Exit;
@@ -1031,14 +849,14 @@ procedure TApp.OpenInActive(idx: Integer);
 var
   nv: TViewer;
 begin
-  RememberPos(active);
+  RememberPos(ses.active);
   try
     nv := OpenViewer(idx);
     nv.fileIdx := idx;
-    wins[active].Free;
-    wins[active] := nv;
+    ses.wins[ses.active].Free;
+    ses.wins[ses.active] := nv;
   except
-    on E: Exception do msg := files[idx] + ': ' + E.Message;
+    on E: Exception do msg := ses.files[idx] + ': ' + E.Message;
   end;
 end;
 
@@ -1048,16 +866,16 @@ var
   next: Integer;
   t: TViewer;
 begin
-  if Length(wins) = 2 then begin
-    RememberPos(active);
-    wins[active].Free;
-    if active = 0 then wins[0] := wins[1];
-    SetLength(wins, 1);
-    active := 0;
+  if Length(ses.wins) = 2 then begin
+    RememberPos(ses.active);
+    ses.wins[ses.active].Free;
+    if ses.active = 0 then ses.wins[0] := ses.wins[1];
+    SetLength(ses.wins, 1);
+    ses.active := 0;
     Exit;
   end;
-  next := wins[0].fileIdx + 1;
-  while next < files.Count do begin
+  next := ses.wins[0].fileIdx + 1;
+  while next < ses.files.Count do begin
     try
       t := OpenViewer(next);
       t.Free;
@@ -1070,168 +888,73 @@ begin
   quit := qClear;
 end;
 
-{ Install a new search, releasing a previous regex. }
-procedure TApp.SetFind(const f: TFind);
+function TApp.OpenViewer(idx: Integer): TViewer;
 var
-  i: Integer;
+  note: string;
 begin
-  if hasFind and (find.re <> nil) then find.re.Free;
-  find := f;
-  hasFind := True;
-  for i := 0 to High(wins) do wins[i].lastMatch := -1;
+  Result := ses.OpenViewer(idx, note);
+  if note <> '' then msg := note;
+end;
+
+procedure TApp.RememberPos(w: Integer);
+begin
+  ses.RememberPos(w);
+end;
+
+procedure TApp.Finish;
+begin
+  ses.SavePersistent;
+end;
+
+procedure TApp.Tick(var changed: Boolean);
+begin
+  ses.Tick(changed);
 end;
 
 procedure TApp.NewFind(const text: string; ci: Boolean);
 begin
-  if text <> '' then SetFind(MakeFind(text, ci));
-  DoFind(True);
+  msg := ses.NewFind(text, ci);
 end;
 
 procedure TApp.NewRegex(const pat: string; ci: Boolean);
-var
-  f: TFind;
 begin
-  if pat = '' then begin DoFind(True); Exit; end;
-  try
-    f := MakeRegex(pat, ci);
-  except
-    on E: Exception do begin
-      msg := 'Bad regex: ' + E.Message;
-      Exit;
-    end;
-  end;
-  SetFind(f);
-  DoFind(True);
+  msg := ses.NewRegex(pat, ci);
 end;
 
-{ Search for raw bytes given as hex, e.g. "41 42 0D 0A", "0x41,0x42" or "41420d0a". }
 procedure TApp.NewBytes(const arg: string);
 var
-  digits, tok, s: string;
-  i, p: Integer;
-  bytes: string;
-  ok: Boolean;
+  s: string;
 begin
-  digits := '';
-  tok := '';
-  s := arg + ' ';
-  for i := 1 to Length(s) do begin
-    if (s[i] = ' ') or (s[i] = ',') or (s[i] = #9) then begin
-      if (Length(tok) > 1) and (tok[1] = '0') and ((tok[2] = 'x') or (tok[2] = 'X')) then Delete(tok, 1, 2);
-      digits := digits + tok;
-      tok := '';
-    end else tok := tok + s[i];
-  end;
-  ok := (digits <> '') and (Length(digits) mod 2 = 0);
-  for i := 1 to Length(digits) do
-    if not (digits[i] in ['0'..'9', 'a'..'f', 'A'..'F']) then ok := False;
-  if not ok then begin
-    msg := 'Give whole hex bytes, e.g. bytes 41 42 0D 0A';
-    Exit;
-  end;
-  bytes := '';
-  p := 1;
-  while p < Length(digits) do begin
-    bytes := bytes + Chr(StrToInt('$' + Copy(digits, p, 2)));
-    Inc(p, 2);
-  end;
-  SetFind(MakeFind(bytes, False));
-  DoFind(True);
+  s := ses.NewBytes(arg);
+  msg := s;
+end;
+
+procedure TApp.DoFind(fwd: Boolean);
+begin
+  msg := ses.DoFind(fwd);
+end;
+
+procedure TApp.GotoStr(const s: string);
+var
+  r: string;
+begin
+  r := ses.GotoStr(s);
+  if r <> '' then msg := r;
+end;
+
+procedure TApp.CmdMem(const arg: string);
+begin
+  msg := ses.CmdMem(arg);
 end;
 
 procedure TApp.ToggleFollow;
 var
   v: TViewer;
 begin
-  v := wins[active];
+  v := ses.wins[ses.active];
   v.follow := not v.follow;
-  if v.follow then v.GoEnd(opts);
+  if v.follow then v.GoEnd(ses.opts);
   if v.follow then msg := 'Follow on' else msg := 'Follow off';
-end;
-
-procedure TApp.DoFind(fwd: Boolean);
-var
-  v: TViewer;
-  top, bot, from, start, p: Int64;
-  hadLast, wrapped, hit: Boolean;
-  mlen: Integer;
-begin
-  if not hasFind then begin
-    msg := 'No search text - use / or \ to search';
-    Exit;
-  end;
-  v := wins[active];
-  v.follow := False;
-  top := v.CurTopOff;
-  bot := v.botOff;
-  if bot < top + 1 then bot := top + 1;
-  hadLast := (v.lastMatch >= 0) and (v.lastMatch >= top) and (v.lastMatch < bot);
-  if hadLast then from := v.lastMatch else from := top;
-  wrapped := False;
-  if fwd then begin
-    start := from;
-    if hadLast then Inc(start);
-    hit := v.Search(find, start, True, p, mlen);
-    if not hit then begin wrapped := True; hit := v.Search(find, 0, True, p, mlen); end;
-  end else begin
-    hit := v.Search(find, from, False, p, mlen);
-    if not hit then begin wrapped := True; hit := v.Search(find, v.fileLen, False, p, mlen); end;
-  end;
-  if hit then begin
-    v.lastMatch := p;
-    v.lastLen := mlen;
-    v.Reveal(p, opts);
-    if wrapped then msg := '*** Search wrapped ***' else msg := '';
-  end else
-    msg := '*** Text not found ***';
-end;
-
-procedure TApp.GotoStr(const s: string);
-var
-  t: string;
-  v: TViewer;
-  n, off: Int64;
-  h: string;
-begin
-  v := wins[active];
-  v.follow := False;
-  t := Trim(s);
-  h := '';
-  if (t <> '') and (t[1] = '$') then h := Copy(t, 2, MaxInt)
-  else if (Length(t) > 2) and (t[1] = '0') and ((t[2] = 'x') or (t[2] = 'X')) then h := Copy(t, 3, MaxInt);
-  if h <> '' then begin
-    off := StrToInt64Def('$' + h, -1);
-    if off < 0 then msg := 'Bad offset: ' + t
-    else begin
-      if off > v.fileLen - 1 then off := v.fileLen - 1;
-      if off < 0 then off := 0;
-      v.GotoOff(off, opts);
-    end;
-  end else begin
-    n := StrToInt64Def(t, -1);
-    if n < 0 then msg := 'Bad line number: ' + t
-    else begin
-      if n > 0 then Dec(n);
-      v.GotoLine(n, opts);
-    end;
-  end;
-end;
-
-procedure TApp.CmdMem(const arg: string);
-var
-  n: Int64;
-  i: Integer;
-begin
-  if arg = '' then begin
-    msg := 'Max memory per file: ' + FmtSize(opts.maxMem) + '  (mem SIZE to change, Alt-C saves)';
-    Exit;
-  end;
-  if ParseSize(arg, n) then begin
-    opts.maxMem := n;
-    for i := 0 to High(wins) do wins[i].SetLimit(n);
-    msg := 'Max memory per file: ' + FmtSize(opts.maxMem);
-  end else
-    msg := 'Bad size: ' + arg + ' (try 512K, 1M, 8M)';
 end;
 
 procedure TApp.CmdOpen(const spec: string; insert: Boolean);
@@ -1244,13 +967,13 @@ begin
   try
     ExpandSpec(spec, found);
     if found.Count = 0 then begin msg := 'No files match ' + spec; Exit; end;
-    cur := wins[active].fileIdx;
-    if insert and (files.Count > 0) then at := cur + 1 else at := 0;
+    cur := ses.wins[ses.active].fileIdx;
+    if insert and (ses.files.Count > 0) then at := cur + 1 else at := 0;
     if insert then begin
-      for i := 0 to found.Count - 1 do files.Insert(at + i, found[i]);
+      for i := 0 to found.Count - 1 do ses.files.Insert(at + i, found[i]);
     end else begin
-      files.Clear;
-      files.AddStrings(found);
+      ses.files.Clear;
+      ses.files.AddStrings(found);
     end;
   finally
     found.Free;
@@ -1264,7 +987,7 @@ var
   fs: TFileStream;
 begin
   if name = '' then begin msg := 'Give a file name'; Exit; end;
-  if not wins[active].Block(b) then begin
+  if not ses.wins[ses.active].Block(b) then begin
     msg := 'Mark a block first: Alt-M (top line) and Alt-B (bottom line)';
     Exit;
   end;
@@ -1302,8 +1025,8 @@ var
   f: file;
   {$ENDIF}
 begin
-  if not opts.printer then begin msg := 'Printer is off - press P to turn it on'; Exit; end;
-  if not wins[active].Block(b) then begin
+  if not ses.opts.printer then begin msg := 'Printer is off - press P to turn it on'; Exit; end;
+  if not ses.wins[ses.active].Block(b) then begin
     msg := 'Mark a block first: Alt-M (top line) and Alt-B (bottom line)';
     Exit;
   end;
@@ -1341,7 +1064,7 @@ var
 begin
   t := Trim(s);
   if t = '' then Exit;
-  v := wins[active];
+  v := ses.wins[ses.active];
   c := t[1];
   rest := Copy(t, 2, MaxInt);
   case c of
@@ -1352,7 +1075,7 @@ begin
     '+', '-': begin
       n := StrToInt64Def(Trim(rest), -1);
       if n < 0 then msg := 'Bad number: ' + rest
-      else if c = '+' then v.Down(n, opts) else v.Up(n, opts);
+      else if c = '+' then v.Down(n, ses.opts) else v.Up(n, ses.opts);
       Exit;
     end;
     '0'..'9': begin GotoStr(t); Exit; end;
@@ -1368,24 +1091,24 @@ begin
   else if (cmd = 'bytes') or (cmd = 'hexfind') or (cmd = 'xfind') then NewBytes(arg)
   else if (cmd = 'follow') or (cmd = 'tail') then ToggleFollow
   else if cmd = 'remember' then begin
-    opts.remember := not opts.remember;
-    if opts.remember then msg := 'Remember positions on' else msg := 'Remember positions off';
+    ses.opts.remember := not ses.opts.remember;
+    if ses.opts.remember then msg := 'Remember positions on' else msg := 'Remember positions off';
   end
   else if (cmd = 'next') or (cmd = 'findnext') then DoFind(True)
   else if (cmd = 'prev') or (cmd = 'findprev') then DoFind(False)
   else if cmd = 'hex' then v.ToggleHex
   else if cmd = 'text' then begin if v.hex then v.ToggleHex; end
   else if cmd = 'wrap' then PlainKey('w')
-  else if cmd = 'tabs' then opts.tabs := not opts.tabs
-  else if cmd = 'ruler' then opts.ruler := not opts.ruler
-  else if cmd = 'junk' then opts.junk := not opts.junk
+  else if cmd = 'tabs' then ses.opts.tabs := not ses.opts.tabs
+  else if cmd = 'ruler' then ses.opts.ruler := not ses.opts.ruler
+  else if cmd = 'junk' then ses.opts.junk := not ses.opts.junk
   else if cmd = 'ansi' then AltKey('q')
   else if cmd = 'md' then begin
-    opts.md := not opts.md;
-    if opts.md then msg := 'Markdown shown formatted (.md files)' else msg := 'Markdown shown raw';
+    ses.opts.md := not ses.opts.md;
+    if ses.opts.md then msg := 'Markdown shown formatted (.md files)' else msg := 'Markdown shown raw';
   end
   else if cmd = 'hibit' then begin
-    if arg = '7' then opts.hibit := 1 else if arg = '*' then opts.hibit := 2 else opts.hibit := 0;
+    if arg = '7' then ses.opts.hibit := 1 else if arg = '*' then ses.opts.hibit := 2 else ses.opts.hibit := 0;
   end
   else if (cmd = 'open') or (cmd = 'o') or (cmd = 'get') then CmdOpen(arg, False)
   else if (cmd = 'insert') or (cmd = 'i') then CmdOpen(arg, True)

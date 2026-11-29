@@ -8,7 +8,7 @@ SRC     = src
 BUILD   = build
 BIN     = $(BUILD)/mklist
 
-SOURCES = $(addprefix $(SRC)/,mklist.pas uApp.pas uViewer.pas uScreen.pas uOpts.pas uCP437.pas uSpool.pas uKeys.pas)
+SOURCES = $(addprefix $(SRC)/,mklist.pas uApp.pas uSession.pas uViewer.pas uScreen.pas uOpts.pas uCP437.pas uSpool.pas uKeys.pas)
 
 $(BIN): $(SOURCES)
 	@mkdir -p $(BUILD)
