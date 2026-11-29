@@ -18,7 +18,7 @@ const
   cmOpen = 1; cmClose = 2; cmSaveOpts = 3; cmQuit = 4; cmCopy = 5; cmFind = 6; cmFindExact = 7; cmNext = 8;
   cmPrev = 9; cmGoto = 10; cmHex = 11; cmWrap = 12; cmTabs = 13; cmRuler = 14; cmJunk = 15; cmAnsi = 16;
   cmMd = 17; cmFollow = 18; cmHi8 = 19; cmHi7 = 20; cmHiStar = 21; cmMem = 22; cmDark = 23; cmBigger = 24;
-  cmSmaller = 25; cmHelp = 26; cmAbout = 27; cmNextTab = 28; cmPrevTab = 29; cmSelectAll = 30;
+  cmSmaller = 25; cmHelp = 26; cmAbout = 27; cmNextTab = 28; cmPrevTab = 29; cmSelectAll = 30; cmResetSize = 31;
 
 type
   TCmdLine = record
@@ -77,6 +77,7 @@ type
     procedure AddItem(M: TPopupMenu; const Cap: String; Id: Integer; const Tip: String = '');
     procedure MenuItemClick(Sender: TObject);
     procedure MenuPopup(Sender: TObject);
+    procedure OpenMenu(I: Integer);
     procedure DoCmd(Id: Integer);
     procedure OpenPath(const Path: String);
     procedure CloseTab(I: Integer);
@@ -143,9 +144,10 @@ const
     '  F2 or Alt+H   hex / text;  W   wrap;  Alt+T tabs;  Alt+R ruler;  Alt+J junk filter' + LineEnding +
     '  Alt+Q   ANSI colour and man-page codes;  F   follow (tail) the file' + LineEnding +
     '  Ctrl++ / Ctrl+-  or  Ctrl+wheel   text size' + LineEnding + LineEnding +
+    '  Alt+F / Alt+S / Alt+V   open the File / Search / View menu;  Ctrl+0   normal text size' + LineEnding + LineEnding +
     'Files and selection' + LineEnding +
-    '  Ctrl+O open;  Ctrl+W close the tab;  Ctrl+Tab / Ctrl+PgDn next tab;  Ctrl+Q quit;  drop files on the window' + LineEnding +
-    '  Drag with the mouse to select, double click a word, triple click a line;  Ctrl+C copies the text as shown';
+    '  Ctrl+O open;  Ctrl+W or Ctrl+F4 close the tab;  Ctrl+Tab / Ctrl+PgDn next tab;  Alt+X, Ctrl+Q or F10 quit;  drop files on the window' + LineEnding +
+    '  Drag with the mouse to select, double click a word, triple click a line;  Ctrl+C or Ctrl+Ins copies the text as shown';
 
 { ---------------------------------------------------------------- command line }
 
@@ -528,15 +530,15 @@ begin
   MenuTitles[0] := 'File'; MenuTitles[1] := 'Search'; MenuTitles[2] := 'View'; MenuTitles[3] := 'Help';
   M := TPopupMenu.Create(Self); M.OnPopup := @MenuPopup; Menus[0] := M;
   AddItem(M, 'Open...', cmOpen, 'Ctrl+O');
-  AddItem(M, 'Close tab', cmClose, 'Ctrl+W');
+  AddItem(M, 'Close tab', cmClose, 'Ctrl+W / Ctrl+F4');
   AddItem(M, 'Next tab', cmNextTab, 'Ctrl+Tab');
   AddItem(M, 'Previous tab', cmPrevTab, 'Ctrl+Shift+Tab');
   AddItem(M, '-', 0);
-  AddItem(M, 'Copy', cmCopy, 'Ctrl+C');
+  AddItem(M, 'Copy', cmCopy, 'Ctrl+C / Ctrl+Ins');
   AddItem(M, 'Select all', cmSelectAll, 'Ctrl+A');
   AddItem(M, '-', 0);
   AddItem(M, 'Save options', cmSaveOpts);
-  AddItem(M, 'Quit', cmQuit, 'Ctrl+Q');
+  AddItem(M, 'Quit', cmQuit, 'Alt+X / Ctrl+Q / F10');
   M := TPopupMenu.Create(Self); M.OnPopup := @MenuPopup; Menus[1] := M;
   AddItem(M, 'Find...', cmFind, 'Ctrl+F');
   AddItem(M, 'Find exact case...', cmFindExact, '\');
@@ -562,6 +564,7 @@ begin
   AddItem(M, 'Dark theme', cmDark);
   AddItem(M, 'Larger text', cmBigger, 'Ctrl++');
   AddItem(M, 'Smaller text', cmSmaller, 'Ctrl+-');
+  AddItem(M, 'Normal text size', cmResetSize, 'Ctrl+0');
   M := TPopupMenu.Create(Self); M.OnPopup := @MenuPopup; Menus[3] := M;
   AddItem(M, 'Keys', cmHelp, 'F1');
   AddItem(M, 'About mklistg', cmAbout);
@@ -590,6 +593,16 @@ begin
       cmHiStar: M.Items[I].Checked := Ses.opts.hibit = 2;
       cmDark: M.Items[I].Checked := Dark;
     end;
+end;
+
+procedure TMainForm.OpenMenu(I: Integer);
+var
+  P: TPoint;
+begin
+  if (I < 0) or (I > High(Menus)) then Exit;
+  if I <= High(MenuRects) then P := MenuBar.ClientToScreen(Point(MenuRects[I].Left, MenuBar.Height))
+  else P := MenuBar.ClientToScreen(Point(S_(6), MenuBar.Height));
+  Menus[I].PopUp(P.X, P.Y);
 end;
 
 procedure TMainForm.MenuItemClick(Sender: TObject);
@@ -651,6 +664,7 @@ begin
     end;
     cmDark: begin ApplyTheme(not Dark); SaveSettings; end;
     cmBigger: begin FontPx := Min(48, FontPx + 1); MeasureFont; SaveSettings; end;
+    cmResetSize: begin FontPx := 15; MeasureFont; SaveSettings; end;
     cmSmaller: begin FontPx := Max(8, FontPx - 1); MeasureFont; SaveSettings; end;
     cmHelp: ShowKeys;
     cmAbout: ShowMessage('mklistg ' + VERSION + LineEnding + 'The graphical mklist, a LIST-style file viewer.' +
@@ -921,7 +935,6 @@ var
   Ctrl, Alt, Sh, Handled: Boolean;
   Page: Integer;
 begin
-  if GetEnvironmentVariable('MKLISTG_KEYLOG') <> '' then WriteLn(StdErr, 'key ', Key, ' ctrl=', ssCtrl in Shift, ' alt=', ssAlt in Shift, ' shift=', ssShift in Shift, ' meta=', ssMeta in Shift, ' super=', ssSuper in Shift, ' altgr=', ssAltGr in Shift, ' num=', ssNum in Shift);
   if Key = VK_MENU then AltHeld := True;
   Ctrl := ssCtrl in Shift;
   Alt := (ssAlt in Shift) or AltHeld;   { some X servers do not report Alt in the shift state }
@@ -935,7 +948,9 @@ begin
       VK_O: DoCmd(cmOpen);
       VK_W: DoCmd(cmClose);
       VK_Q: DoCmd(cmQuit);
-      VK_C: DoCmd(cmCopy);
+      VK_C, VK_INSERT: DoCmd(cmCopy);
+      VK_F4: DoCmd(cmClose);
+      VK_0, VK_NUMPAD0: DoCmd(cmResetSize);
       VK_A: DoCmd(cmSelectAll);
       VK_F: DoCmd(cmFind);
       VK_G: DoCmd(cmGoto);
@@ -950,6 +965,10 @@ begin
     end;
   end else if Alt then begin
     case Key of
+      VK_F: OpenMenu(0);
+      VK_S: OpenMenu(1);
+      VK_V: OpenMenu(2);
+      VK_X: DoCmd(cmQuit);
       VK_H: DoCmd(cmHex);
       VK_T: DoCmd(cmTabs);
       VK_R: DoCmd(cmRuler);
@@ -969,6 +988,7 @@ begin
       VK_RIGHT: if (V <> nil) and (not Ses.opts.wrap) and (not V.hex) then V.col := V.col + 8;
       VK_F1: DoCmd(cmHelp);
       VK_F2: DoCmd(cmHex);
+      VK_F10: DoCmd(cmQuit);
       VK_F3: if Sh then DoCmd(cmPrev) else DoCmd(cmNext);
       VK_ESCAPE: begin SelA := -1; SelB := -1; end;
     else Handled := False;
@@ -1211,8 +1231,7 @@ var
 begin
   for I := 0 to High(MenuRects) do
     if PtInRect(MenuRects[I], Point(X, Y)) then begin
-      P := MenuBar.ClientToScreen(Point(MenuRects[I].Left, MenuBar.Height));
-      Menus[I].PopUp(P.X, P.Y);
+      OpenMenu(I);
       Exit;
     end;
 end;
