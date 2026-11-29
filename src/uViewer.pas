@@ -14,6 +14,11 @@ const
   HEX_X = 9;
   ASC_X = 61;
 
+const
+  { style bits of a cell (TCl.fl) and markdown roles (TCl.rl) }
+  SF_BOLD = 1; SF_UL = 2; SF_REV = 4; SF_ITAL = 8;
+  RL_BOLD = 1; RL_ITAL = 2; RL_CODE = 4; RL_LINK = 8; RL_HEAD = 16; RL_QUOTE = 32; RL_BULLET = 64; RL_RULE = 128;
+
 type
   TByteArr = array of Byte;
   TFind = record
@@ -104,6 +109,11 @@ type
     { Fit the view to w columns by `content` rows (a ruler takes one of them), reload the window if needed and fill
       vrows / hrows with what is visible. Also updates first, last, botOff, atEof ... Used by every front end. }
     procedure Layout(w, content: Integer; const o: TOpts; f: PFind);
+    { The text as displayed (formatting codes removed, UTF-8) between absolute offsets a and b, at most maxChars
+      characters; lines are separated by LF. Only what is in the memory window is returned. }
+    function TextInRange(a, b: Int64; maxChars: Integer; const o: TOpts): string;
+    function HexLabel(absOff: Int64): string;
+    function LineEndFull(i: Integer): Int64;
   private
     function ReadAt(off, len: Int64; out buf: TByteArr): Int64;
     procedure Load(center: Int64);
@@ -116,7 +126,6 @@ type
     function Rel(abs: Int64): Int64;
     function InBuf(abs: Int64): Boolean;
     procedure LineContent(i: Integer; out s, e: Int64);
-    function LineEndFull(i: Integer): Int64;
     function LineOf(off: Int64): Integer;
     procedure LineCells(i: Integer; const o: TOpts; var cl: TCellList);
     function RowsOf(i: Integer; const o: TOpts): Integer;
@@ -130,7 +139,6 @@ type
     function LineVisible(line: Integer; const o: TOpts): Boolean;
     function Marked(rp: Int64): Boolean;
     function Matches(const f: TFind; from, till: Int64): TMatchArr;
-    function HexLabel(absOff: Int64): string;
     procedure LayoutOnce(w, content: Integer; const o: TOpts; f: PFind);
     procedure LayoutText(w: Integer; const o: TOpts; f: PFind);
     procedure LayoutHex(const o: TOpts; f: PFind);
@@ -320,7 +328,6 @@ begin
 end;
 
 const
-  SF_BOLD = 1; SF_UL = 2; SF_REV = 4; SF_ITAL = 8;
   { the text screen has no bold or underline, so they are shown as colours }
   BOLD_FG = 14; UL_FG = 11; BOLDUL_FG = 10;
 
@@ -511,7 +518,6 @@ const
   MD_HEAD_FG = 14; MD_QUOTE_FG = 7; MD_BULLET_FG = 14;
   MD_BOLD_FG = 10; MD_ITAL_FG = 13; MD_BOTH_FG = 12; MD_LINK_FG = 11;
   MD_CODE_FG = 0; MD_CODE_BG = 7;
-  RL_BOLD = 1; RL_ITAL = 2; RL_CODE = 4; RL_LINK = 8; RL_HEAD = 16; RL_QUOTE = 32; RL_BULLET = 64; RL_RULE = 128;
 
 function MdPunct(c: Byte): Boolean;
 begin
@@ -1630,6 +1636,46 @@ begin
     Result[High(Result)].len := n;
     p := m + 1;
   until False;
+end;
+
+
+function CpUtf8(cp: Cardinal): string;
+begin
+  if cp < $80 then Result := Chr(cp)
+  else if cp < $800 then Result := Chr($C0 or (cp shr 6)) + Chr($80 or (cp and $3F))
+  else if cp < $10000 then Result := Chr($E0 or (cp shr 12)) + Chr($80 or ((cp shr 6) and $3F)) + Chr($80 or (cp and $3F))
+  else Result := Chr($F0 or (cp shr 18)) + Chr($80 or ((cp shr 12) and $3F)) + Chr($80 or ((cp shr 6) and $3F)) + Chr($80 or (cp and $3F));
+end;
+
+function TViewer.TextInRange(a, b: Int64; maxChars: Integer; const o: TOpts): string;
+var
+  i, k, count: Integer;
+  cl: TCellList;
+  line, piece: string;
+  any: Boolean;
+begin
+  Result := '';
+  if b <= a then Exit;
+  if a < base then a := base;
+  if NLines = 0 then Exit;
+  i := LineOf(a - base);
+  SetLength(cl.a, 256);
+  count := 0;
+  any := False;
+  while (i < NLines) and (base + starts[i] < b) and (count < maxChars) do begin
+    LineCells(i, o, cl);
+    line := '';
+    for k := 0 to cl.n - 1 do
+      if (base + cl.a[k].src >= a) and (base + cl.a[k].src < b) then begin
+        line := line + CpUtf8(cl.a[k].u);
+        Inc(count);
+      end;
+    piece := line;
+    if any then Result := Result + #10;
+    Result := Result + piece;
+    any := True;
+    Inc(i);
+  end;
 end;
 
 procedure TViewer.Layout(w, content: Integer; const o: TOpts; f: PFind);

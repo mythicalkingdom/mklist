@@ -16,6 +16,11 @@ $(BIN): $(SOURCES)
 
 mklist: $(BIN)
 
+# The GUI (needs Lazarus with BGRABitmap and BGRAControls, see gui/README.md)
+gui: $(wildcard gui/*.pas) $(wildcard gui/*.lpr) $(SOURCES)
+	mkdir -p $(BUILD)/gui-units
+	lazbuild --ws=gtk2 gui/mklistg.lpi
+
 # make install                     -> /usr/local/bin/mklist (may need sudo)
 # make install PREFIX=$$HOME/.local -> ~/.local/bin/mklist
 install: $(BIN)
@@ -33,4 +38,4 @@ test: $(BIN)
 clean:
 	rm -rf $(BUILD)
 
-.PHONY: mklist install uninstall test clean
+.PHONY: mklist gui install uninstall test clean
