@@ -53,7 +53,7 @@ type
     LastCols, LastRows: Integer;
     Msg: String;
     SelA, SelB: Int64;                 { the selection, absolute offsets (SelA = SelB: none) }
-    Selecting, SbDrag: Boolean;
+    Selecting, SbDrag, AltHeld: Boolean;
     MenuTitles: array of String;
     MenuRects: array of TRect;
     Menus: array of TPopupMenu;
@@ -110,6 +110,7 @@ type
     procedure ViewWheel(Sender: TObject; Shift: TShiftState; WheelDelta: Integer; MousePos: TPoint;
                         var Handled: Boolean);
     procedure FormKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
+    procedure FormKeyUp(Sender: TObject; var Key: Word; Shift: TShiftState);
     procedure FormKeyPress(Sender: TObject; var Key: Char);
     procedure FormDropFiles(Sender: TObject; const FileNames: array of String);
     procedure FormCloseQuery(Sender: TObject; var CanClose: Boolean);
@@ -239,6 +240,7 @@ begin
   KeyPreview := True;
   AllowDropFiles := True;
   OnKeyDown := @FormKeyDown;
+  OnKeyUp := @FormKeyUp;
   OnKeyPress := @FormKeyPress;
   OnDropFiles := @FormDropFiles;
   OnCloseQuery := @FormCloseQuery;
@@ -919,8 +921,10 @@ var
   Ctrl, Alt, Sh, Handled: Boolean;
   Page: Integer;
 begin
+  if GetEnvironmentVariable('MKLISTG_KEYLOG') <> '' then WriteLn(StdErr, 'key ', Key, ' ctrl=', ssCtrl in Shift, ' alt=', ssAlt in Shift, ' shift=', ssShift in Shift, ' meta=', ssMeta in Shift, ' super=', ssSuper in Shift, ' altgr=', ssAltGr in Shift, ' num=', ssNum in Shift);
+  if Key = VK_MENU then AltHeld := True;
   Ctrl := ssCtrl in Shift;
-  Alt := ssAlt in Shift;
+  Alt := (ssAlt in Shift) or AltHeld;   { some X servers do not report Alt in the shift state }
   Sh := ssShift in Shift;
   V := CurV;
   Handled := True;
@@ -975,6 +979,11 @@ begin
     View.DiscardBitmap;
     StatusBar.DiscardBitmap;
   end;
+end;
+
+procedure TMainForm.FormKeyUp(Sender: TObject; var Key: Word; Shift: TShiftState);
+begin
+  if Key = VK_MENU then AltHeld := False;
 end;
 
 procedure TMainForm.FormKeyPress(Sender: TObject; var Key: Char);
@@ -1303,7 +1312,7 @@ begin
   T := LowerCase(Tok);
   P := Pos(':', Tok);
   if P > 0 then begin T := LowerCase(Copy(Tok, 1, P - 1)); Arg := Copy(Tok, P + 1, MaxInt); end else Arg := '';
-  Arg := StringReplace(Arg, '_', ' ', [rfReplaceAll]);
+  if T <> 'open' then Arg := StringReplace(Arg, '_', ' ', [rfReplaceAll]);
   if T = 'down' then begin if V <> nil then V.Down(1, Ses.opts); end
   else if T = 'up' then begin if V <> nil then V.Up(1, Ses.opts); end
   else if T = 'pgdn' then begin if V <> nil then V.Down(Max(1, V.vh - 1), Ses.opts); end

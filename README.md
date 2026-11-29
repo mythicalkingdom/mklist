@@ -6,7 +6,8 @@ files, stdin as a pager, follow/tail, command history, remembered positions, byt
 
     make                              # needs fpc 3.2+; produces build/mklist (about 420 KB)
     make install                      # /usr/local/bin/mklist (may need sudo)
-    make install PREFIX=$HOME/.local  # ~/.local/bin/mklist
+    make gui                          # mklistg, the GUI viewer (needs Lazarus, see gui/README.md)
+    make install PREFIX=$HOME/.local  # ~/.local/bin/mklist (and mklistg if built)
     make test                         # behavioural tests (python3 + `pip install pyte`)
     build/mklist [-x] [-m SIZE] [- | file | wildcard | directory]...
     some-command | build/mklist
@@ -46,3 +47,10 @@ emulator (`pyte`), so it checks what a user would see: views, search and regex, 
 numbers, stdin, follow/tail, Esc handling, key bursts, history, remembered positions, windows, copy, resize, etc.
 The same suite passes for the Rust version (`LIST_BIN=/path/to/list python3 tests/run_tests.py`), which keeps the
 two implementations in agreement. `-k NAME` selects tests and `-v` prints tracebacks.
+
+## mklistg, the GUI viewer
+
+`mklistg` is the same viewer in a window (Lazarus / BGRABitmap, like mkedit's `mkeditg`): tabs, a monospace text and hex
+view with real bold / italic for ANSI, man-page and Markdown formatting, a find dialog (text, regex, hex bytes), mouse
+selection and copy, scroll bar for huge files, light and dark themes. It shares the viewing core with the terminal
+program (`src/uViewer.pas`, `src/uSession.pas`); `gui/` holds the front end. See [gui/README.md](gui/README.md).
