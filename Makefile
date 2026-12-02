@@ -3,6 +3,7 @@ FPC    ?= fpc
 FLAGS  ?= -O2 -XX -CX -Xs -FU$(BUILD)
 PREFIX ?= /usr/local
 DESTDIR ?=
+DOCDIR   = $(DESTDIR)$(PREFIX)/share/doc/mklist
 
 SRC     = src
 BUILD   = build
@@ -24,18 +25,29 @@ gui: $(wildcard gui/*.pas) $(wildcard gui/*.lpr) $(SOURCES)
 # make install                     -> /usr/local/bin/mklist (may need sudo), and mklistg if `make gui` built it
 # make install PREFIX=$$HOME/.local -> ~/.local/bin/mklist
 install: $(BIN)
-	install -d $(DESTDIR)$(PREFIX)/bin
+	install -d $(DESTDIR)$(PREFIX)/bin $(DOCDIR)
 	install -m 755 $(BIN) $(DESTDIR)$(PREFIX)/bin/mklist
 	@if [ -x $(BUILD)/mklistg ]; then \
 	  install -s -m 755 $(BUILD)/mklistg $(DESTDIR)$(PREFIX)/bin/mklistg; echo installed mklistg; \
 	  install -d $(DESTDIR)$(PREFIX)/share/applications $(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps; \
 	  install -m 644 tools/mklistg.desktop $(DESTDIR)$(PREFIX)/share/applications/mklistg.desktop; \
 	  install -m 644 icons/mklistg.svg $(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps/mklistg.svg; \
+	  for n in 16 32 48 64 128 256; do install -d $(DESTDIR)$(PREFIX)/share/icons/hicolor/$${n}x$${n}/apps; \
+	    install -m 644 icons/mklistg-$$n.png $(DESTDIR)$(PREFIX)/share/icons/hicolor/$${n}x$${n}/apps/mklistg.png; done; \
 	else echo 'mklistg (the GUI) not installed (not built: run make gui first, it needs Lazarus)'; fi
+	install -m 644 README.md LICENSE $(DOCDIR)/
 
 uninstall:
 	rm -f $(DESTDIR)$(PREFIX)/bin/mklist $(DESTDIR)$(PREFIX)/bin/mklistg
 	rm -f $(DESTDIR)$(PREFIX)/share/applications/mklistg.desktop $(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps/mklistg.svg
+	for n in 16 32 48 64 128 256; do rm -f $(DESTDIR)$(PREFIX)/share/icons/hicolor/$${n}x$${n}/apps/mklistg.png; done
+	rm -f $(DOCDIR)/README.md $(DOCDIR)/LICENSE
+	rmdir $(DOCDIR) 2>/dev/null || true
+
+# A Debian package, build/mklist_<version>_<arch>.deb; it includes mklistg (built first, if Lazarus is there)
+deb: $(BIN)
+	@$(MAKE) gui || echo "mklistg could not be built (Lazarus with BGRABitmap and BGRAControls is needed): packaging without it"
+	tools/mkdeb.sh
 
 # Behavioural tests on a pseudo-terminal (needs python3 and `pip install pyte`).
 # Run them against another build with: LIST_BIN=/path/to/mklist python3 tests/run_tests.py
@@ -49,4 +61,4 @@ test-gui:
 clean:
 	rm -rf $(BUILD)
 
-.PHONY: mklist gui install uninstall test test-gui clean
+.PHONY: mklist gui install uninstall deb test test-gui clean

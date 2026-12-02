@@ -54,3 +54,9 @@ two implementations in agreement. `-k NAME` selects tests and `-v` prints traceb
 view with real bold / italic for ANSI, man-page and Markdown formatting, a find dialog (text, regex, hex bytes), mouse
 selection and copy, scroll bar for huge files, light and dark themes. It shares the viewing core with the terminal
 program (`src/uViewer.pas`, `src/uSession.pas`); `gui/` holds the front end. See [gui/README.md](gui/README.md).
+
+## Packages
+
+- `make deb` builds `build/mklist_<version>_<arch>.deb` (terminal viewer, and `mklistg` with its menu entry and icons when Lazarus is available).
+- `installer\build-installer.bat` builds a Windows installer for `mklistg.exe` with Inno Setup (see `installer/README.md`; untried on Windows).
+- `python3 tools/mkicons.py` regenerates the PNG, `.ico` and `.res` icon files from `icons/mklistg.svg`.
