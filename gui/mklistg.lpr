@@ -1,5 +1,6 @@
 program mklistg;
 {$mode objfpc}{$H+}
+{$IFDEF MSWINDOWS}{$APPTYPE GUI}{$ENDIF}  { no console window on Windows }
 { mklistg - the graphical mklist (Lazarus / LCL, BGRABitmap) on the mklist viewer core }
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}

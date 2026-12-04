@@ -49,6 +49,13 @@ deb: $(BIN)
 	@$(MAKE) gui || echo "mklistg could not be built (Lazarus with BGRABitmap and BGRAControls is needed): packaging without it"
 	tools/mkdeb.sh
 
+# Windows, cross-compiled on Linux (see tools/cross-win64.sh): build/mklistg.exe, and the Inno Setup installer under wine
+win:
+	tools/cross-win64.sh
+
+installer:
+	tools/cross-win64.sh installer
+
 # Behavioural tests on a pseudo-terminal (needs python3 and `pip install pyte`).
 # Run them against another build with: LIST_BIN=/path/to/mklist python3 tests/run_tests.py
 test: $(BIN)
@@ -61,4 +68,4 @@ test-gui:
 clean:
 	rm -rf $(BUILD)
 
-.PHONY: mklist gui install uninstall deb test test-gui clean
+.PHONY: mklist gui install uninstall deb win installer test test-gui clean

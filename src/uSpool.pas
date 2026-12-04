@@ -113,7 +113,7 @@ end;
 procedure TSpool.Cleanup;
 begin
   FileClose(outH);
-  DeleteFile(path);
+  SysUtils.DeleteFile(path);
 end;
 
 end.
