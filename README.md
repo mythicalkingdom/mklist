@@ -58,5 +58,5 @@ program (`src/uViewer.pas`, `src/uSession.pas`); `gui/` holds the front end. See
 ## Packages
 
 - `make deb` builds `build/mklist_<version>_<arch>.deb` (terminal viewer, and `mklistg` with its menu entry and icons when Lazarus is available).
-- `make installer` cross-compiles `mklistg.exe` and builds the Inno Setup installer under wine; `installer\build-installer.bat` does it on Windows (see `installer/README.md`).
+- `make installer` cross-compiles `mklist.exe` and `mklistg.exe` (`make win-console`, `make win` build one each) and builds the Inno Setup installer with both under wine; `installer\build-installer.bat` does it on Windows (see `installer/README.md`).
 - `python3 tools/mkicons.py` regenerates the PNG, `.ico` and `.res` icon files from `icons/mklistg.svg`.

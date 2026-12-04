@@ -1,5 +1,5 @@
 @echo off
-rem Build the Windows installer: installer\Output\mklistg-<version>-setup.exe   (see installer\README.md)
+rem Build the Windows installer: installer\Output\mklist-<version>-setup.exe   (see installer\README.md)
 setlocal
 cd /d "%~dp0\.."
 for /f "tokens=2 delims='" %%v in ('findstr /b /c:"  VERSION = " src\mklist.pas') do set VERSION=%%v
@@ -10,5 +10,5 @@ if errorlevel 1 (
   echo iscc.exe (Inno Setup 6) was not found on the PATH.  Install it with: winget install JRSoftware.InnoSetup
   exit /b 1
 )
-iscc /DMyVersion=%VERSION% installer\mklistg.iss
+iscc /DMyVersion=%VERSION% installer\mklist.iss
 endlocal

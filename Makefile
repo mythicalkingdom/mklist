@@ -49,9 +49,13 @@ deb: $(BIN)
 	@$(MAKE) gui || echo "mklistg could not be built (Lazarus with BGRABitmap and BGRAControls is needed): packaging without it"
 	tools/mkdeb.sh
 
-# Windows, cross-compiled on Linux (see tools/cross-win64.sh): build/mklistg.exe, and the Inno Setup installer under wine
+# Windows, cross-compiled on Linux (see tools/cross-win64.sh): build/mklistg.exe (win), build/mklist.exe (win-console), and
+# the Inno Setup installer with both, built under wine (installer)
 win:
 	tools/cross-win64.sh
+
+win-console:
+	tools/cross-win64.sh console
 
 installer:
 	tools/cross-win64.sh installer
@@ -68,4 +72,4 @@ test-gui:
 clean:
 	rm -rf $(BUILD)
 
-.PHONY: mklist gui install uninstall deb win installer test test-gui clean
+.PHONY: mklist gui install uninstall deb win win-console installer test test-gui clean
