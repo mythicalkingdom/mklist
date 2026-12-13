@@ -12,7 +12,7 @@ uses
   uTheme, uCP437, uOpts, uViewer, uSpool, uSession;
 
 const
-  VERSION = '0.1.1';
+  VERSION = '0.1.2';
 
   { commands (menu items and keys) }
   cmOpen = 1; cmClose = 2; cmSaveOpts = 3; cmQuit = 4; cmCopy = 5; cmFind = 6; cmFindExact = 7; cmNext = 8;
