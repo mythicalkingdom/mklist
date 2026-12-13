@@ -1852,7 +1852,7 @@ begin
         fg := tf; bg := tb;
         if (c.fl <> 0) or (c.fg >= 0) or (c.bg >= 0) then StyleColors(c, fg, bg);
       end;
-      ScrPut(x, y, c.ch, fg, bg);
+      if c.u > 127 then ScrPutU(x, y, c.u, c.ch, fg, bg) else ScrPut(x, y, c.ch, fg, bg);
     end;
   end;
 end;

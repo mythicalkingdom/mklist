@@ -5,7 +5,7 @@ program mklist;
 
 uses
   SysUtils, Classes, {$IFDEF UNIX} BaseUnix, termio, {$ENDIF} {$IFDEF WINDOWS} Windows, {$ENDIF}
-  Video, MKFile, uOpts, uSpool, uKeys, uApp, uSession;
+  MKFile, uScreen, uOpts, uSpool, uKeys, uApp, uSession;
 
 const
   VERSION = '0.1.0';
@@ -159,13 +159,13 @@ begin
     end;
   end;
 
-  InitVideo;
+  ScrOpen;
   KeysInit;
   try
     app.Run;
   finally
     KeysDone;
-    DoneVideo;
+    ScrClose;
   end;
   app.Finish;
   if app.ExitClear then Write(#27'[2J'#27'[H');

@@ -1,7 +1,7 @@
 unit uCP437;
 {$mode objfpc}{$H+}
 {$POINTERMATH ON}
-{ IBM PC code page 437 <-> Unicode.  The Video unit's cells hold CP437 bytes, so text that is
+{ IBM PC code page 437 <-> Unicode.  Cells hold CP437 bytes (and the Unicode character); text that is
   UTF-8 in a file is mapped to CP437 bytes for display (characters outside CP437 show as '?'). }
 
 interface

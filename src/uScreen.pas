@@ -1,17 +1,28 @@
 unit uScreen;
 {$mode objfpc}{$H+}
 {$POINTERMATH ON}
-{ A thin wrapper over the Video unit's cell buffer. Cells hold CP437 bytes; strings passed to
-  ScrPuts are UTF-8 and are mapped to CP437 (characters with no CP437 equivalent show as '?'). }
+{ The screen of the terminal viewer: mktui's TuiScreen (UTF-8, diffed output). Cells are drawn with a CP437 byte (shown as its
+  Unicode glyph) or a Unicode character (ScrPutU); colours are the 16 VGA colours the viewer uses. ScrPuts takes UTF-8. }
 
 interface
 
-uses Video, uCP437;
+uses TuiCell, TuiScreen, TuiTerm, uCP437;
+
+{ the terminal on (raw mode, alternate screen) and off }
+function ScrOpen: Boolean;
+procedure ScrClose;
+{ the terminal has another size: follow it; True when it changed }
+function ScrCheckResize: Boolean;
+{ the terminal shows something else (after a shell): the next flush redraws everything }
+procedure ScrInvalidate;
+procedure ScrSetCursor(x, y: Integer; visible: Boolean);
 
 function ScrW: Integer;
 function ScrH: Integer;
 procedure ScrClear(fg, bg: Byte);
 procedure ScrPut(x, y: Integer; ch: Byte; fg, bg: Byte);
+{ a Unicode character: itself when it is one column wide, else the nearest CP437 character (ch) }
+procedure ScrPutU(x, y: Integer; u: Cardinal; ch: Byte; fg, bg: Byte);
 function ScrPutsN(x, y: Integer; const s: string; maxCols: Integer; fg, bg: Byte): Integer;
 function ScrPuts(x, y: Integer; const s: string; fg, bg: Byte): Integer;
 procedure ScrFill(x, y, w: Integer; ch: Byte; fg, bg: Byte);
@@ -19,36 +30,92 @@ procedure ScrFlush;
 
 implementation
 
+var
+  scr: TTuiScreen;
+  curX, curY: Integer;
+  curOn: Boolean;
+
+function Size(out c, r: Integer): Boolean;
+begin
+  Result := TuiTermSize(c, r);
+  if (not Result) or (c < 1) or (r < 1) then begin c := 80; r := 25; end;
+end;
+
+function ScrOpen: Boolean;
+var
+  c, r: Integer;
+begin
+  Size(c, r);
+  if scr <> nil then scr.Free;
+  scr := TTuiScreen.Create(c, r, TuiTermDepth);
+  Result := scr.Open;
+  curOn := False;
+end;
+
+procedure ScrClose;
+begin
+  if scr <> nil then scr.Close;
+end;
+
+function ScrCheckResize: Boolean;
+var
+  c, r: Integer;
+begin
+  Result := False;
+  if scr = nil then Exit;
+  Size(c, r);
+  if (c <> scr.Cols) or (r <> scr.Rows) then begin scr.Resize(c, r); Result := True; end;
+end;
+
+procedure ScrInvalidate;
+begin
+  if scr <> nil then scr.Invalidate;
+end;
+
+procedure ScrSetCursor(x, y: Integer; visible: Boolean);
+begin
+  curX := x; curY := y; curOn := visible;
+end;
+
 function ScrW: Integer;
 begin
-  Result := ScreenWidth;
+  if scr = nil then Result := 80 else Result := scr.Cols;
 end;
 
 function ScrH: Integer;
 begin
-  Result := ScreenHeight;
+  if scr = nil then Result := 25 else Result := scr.Rows;
 end;
 
-function Attr(fg, bg: Byte): Word;
+{ VGA colour (bit0 blue, bit1 green, bit2 red, bit3 bright) -> palette index (ANSI order) }
+function Col(n: Byte): TTuiColour;
 begin
-  Result := Word(((bg and 7) shl 4) or (fg and 15)) shl 8;
+  Result := TuiIndex(((n and 1) shl 2) or (n and 2) or ((n and 4) shr 2) or (n and 8));
 end;
 
 procedure ScrClear(fg, bg: Byte);
 var
-  i: Integer;
-  w: Word;
-  p: PWord;
+  x, y: Integer;
+  f, b: TTuiColour;
 begin
-  w := Attr(fg, bg) or 32;
-  p := PWord(VideoBuf);
-  for i := 0 to ScreenWidth * ScreenHeight - 1 do p[i] := w;
+  f := Col(fg and 15); b := Col(bg and 7);
+  for y := 0 to scr.Rows - 1 do
+    for x := 0 to scr.Cols - 1 do scr.Next.Blank(x, y, f, b, 0);
 end;
 
 procedure ScrPut(x, y: Integer; ch: Byte; fg, bg: Byte);
 begin
-  if (x < 0) or (y < 0) or (x >= ScreenWidth) or (y >= ScreenHeight) then Exit;
-  PWord(VideoBuf)[y * ScreenWidth + x] := Attr(fg, bg) or ch;
+  if scr = nil then Exit;
+  if (x < 0) or (y < 0) or (x >= scr.Cols) or (y >= scr.Rows) then Exit;
+  scr.Next.Put(x, y, Cp437Uni[ch], Col(fg and 15), Col(bg and 7), 0);
+end;
+
+procedure ScrPutU(x, y: Integer; u: Cardinal; ch: Byte; fg, bg: Byte);
+begin
+  if scr = nil then Exit;
+  if (x < 0) or (y < 0) or (x >= scr.Cols) or (y >= scr.Rows) then Exit;
+  if (u < 32) or (u = $7F) or ((u >= $80) and (u < $A0)) or (TuiCharWidth(u) <> 1) then ScrPut(x, y, ch, fg, bg)
+  else scr.Next.Put(x, y, u, Col(fg and 15), Col(bg and 7), 0);
 end;
 
 { Write at most maxCols characters; returns the next x. }
@@ -65,13 +132,14 @@ begin
     if k = 0 then begin
       b := Byte(s[i]);
       k := 1;
+      ScrPut(x + cols, y, b, fg, bg);
     end else if cp < 128 then
-      b := Byte(cp)
+      ScrPut(x + cols, y, Byte(cp), fg, bg)
     else begin
       m := UniToCp437(cp);
       if m < 0 then b := 63 else b := m;
+      ScrPutU(x + cols, y, cp, b, fg, bg);
     end;
-    ScrPut(x + cols, y, b, fg, bg);
     Inc(cols);
     Inc(i, k);
   end;
@@ -92,7 +160,9 @@ end;
 
 procedure ScrFlush;
 begin
-  UpdateScreen(False);
+  if scr = nil then Exit;
+  scr.SetCursor(curX, curY, curOn);
+  scr.Flush;
 end;
 
 end.

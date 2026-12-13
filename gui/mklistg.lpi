@@ -58,8 +58,8 @@
       <Filename Value="../build/mklistg"/>
     </Target>
     <SearchPaths>
-      <IncludeFiles Value="../src;../mkrtl/src"/>
-      <OtherUnitFiles Value="../src;../mkrtl/src"/>
+      <IncludeFiles Value="../src;../mkrtl/src;../mktui/src"/>
+      <OtherUnitFiles Value="../src;../mkrtl/src;../mktui/src"/>
       <UnitOutputDirectory Value="../build/gui-units"/>
     </SearchPaths>
     <Parsing>

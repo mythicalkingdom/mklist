@@ -30,7 +30,7 @@ fi
   ls -d "$A64"/fpcsrc/packages/*/units/aarch64-linux | sed 's/^/-Fu/'
   echo "-XP$PFX"; echo "-Fl/usr/aarch64-linux-gnu/lib"; } > "$A64/fpc.cfg"
 mkdir -p build/arm64 build/arm64-units
-PPC_CONFIG_PATH=$A64 $PPC -Tlinux -Paarch64 -O2 -XX -Xs -B -Fusrc -Fisrc -Fumkrtl/src -Fimkrtl/src -FUbuild/arm64-units -FEbuild/arm64 -vew src/mklist.pas \
+PPC_CONFIG_PATH=$A64 $PPC -Tlinux -Paarch64 -O2 -XX -Xs -B -Fusrc -Fisrc -Fumkrtl/src -Fimkrtl/src -Fumktui/src -Fimktui/src -FUbuild/arm64-units -FEbuild/arm64 -vew src/mklist.pas \
   > build/arm64/mklist.log 2>&1 || { tail -8 build/arm64/mklist.log; echo "mklist failed"; exit 1; }
 rm -f build/arm64/mklist.log
 echo "build/arm64/mklist  ($(du -h build/arm64/mklist | cut -f1))"

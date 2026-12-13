@@ -26,15 +26,14 @@ is highlighted, and in windowed (big) files a match longer than 4 KB that stradd
 
 ## How it differs from the Rust version
 
-* **Terminal layer:** FPC's `Video` and `Keyboard` units. Cells hold CP437 bytes, so UTF-8 text is
-  mapped to CP437 for display: accented Latin letters and box drawing show correctly, but characters with
-  no CP437 equivalent (CJK, emoji, ...) appear as `?`. Files that are not UTF-8 are shown as CP437, as before.
+* **Terminal layer:** mktui's `TuiTerm`, `TuiKeys` and `TuiScreen` (UTF-8 output with only the changed cells written, the
+  xterm / VT / Linux console key sequences, a resize follows the terminal). Text is shown as real Unicode where a character
+  is one column wide; a wide character (CJK, emoji) shows as `?`, and a character a file has in no encoding shows as the
+  nearest CP437 character. Files that are not UTF-8 are shown as CP437, as before.
 * **Colours:** the 16 standard terminal colours (so exact shades depend on the terminal theme), and only 8
   background colours (0-7). Find highlight defaults to black on brown.
-* **Keyboard:** on Unix the program has its own key decoder (`src/uKeys.pas`) instead of FPC's `Keyboard` unit,
-  which waits for a second key after Esc (freezing the program until then) and stalls on input bursts of more
-  than 256 bytes. A lone Esc is delivered after 40 ms, long pastes work, and UTF-8 can be typed on the command
-  line. Other platforms use the `Keyboard` unit (build with `-dFORCEKBD` to use it on Unix too).
+* **Keyboard:** mktui's key parser. A lone Esc is delivered after 40 ms, long pastes work, and UTF-8 can be typed on the
+  command line.
 * Alt-E (25/43 rows) is not supported. Resizing the terminal works on Unix.
 * No threads: piped input is read with non-blocking reads from the main loop.
 * **Untested:** everything was developed and tested on Linux only. The Windows branches (stdin pipe via

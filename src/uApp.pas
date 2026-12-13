@@ -4,7 +4,7 @@ unit uApp;
 
 interface
 
-uses SysUtils, Classes, RegExpr, MKFile, Video, {$IFDEF UNIX} BaseUnix, Unix, termio, {$ENDIF}
+uses SysUtils, Classes, RegExpr, MKFile, {$IFDEF UNIX} BaseUnix, Unix, termio, {$ENDIF}
      uOpts, uCP437, uScreen, uViewer, uSpool, uKeys, uSession;
 
 type
@@ -202,24 +202,9 @@ end;
 { ---------------------------------------------------------------- input }
 
 procedure TApp.CheckResize;
-{$IFDEF UNIX}
-var
-  ws: TWinSize;
-  m: TVideoMode;
 begin
-  if fpIoctl(StdInputHandle, TIOCGWINSZ, @ws) = 0 then
-    if (ws.ws_col > 0) and ((ws.ws_col <> ScreenWidth) or (ws.ws_row <> ScreenHeight)) then begin
-      GetVideoMode(m);
-      m.Col := ws.ws_col;
-      m.Row := ws.ws_row;
-      SetVideoMode(m);
-      UpdateScreen(True);
-    end;
+  if ScrCheckResize then ScrInvalidate;
 end;
-{$ELSE}
-begin
-end;
-{$ENDIF}
 
 { Wait for a key. Returns True with the key, or False when the screen should just be redrawn
   (new data arrived, the terminal was resized, or the screen saver kicked in). }
@@ -233,11 +218,11 @@ begin
   Result := False;
   k.kind := kNone;
   lastRefresh := GetTickCount64;
-  sw := ScreenWidth; sh := ScreenHeight;
+  sw := ScrW; sh := ScrH;
   repeat
     if KeyRead(k) then Exit(True);
     CheckResize;
-    if (sw <> ScreenWidth) or (sh <> ScreenHeight) then Exit(False);
+    if (sw <> ScrW) or (sh <> ScrH) then Exit(False);
     grew := False;
     if (ses.spool <> nil) and not ses.spool.done then begin
       if ses.spool.Pump then grew := True;
@@ -284,18 +269,17 @@ begin
     end;
     if (mode = mInput) and not blank then begin
       cx := 8 + Utf8Len(Copy(input, 1, cursor));
-      if cx >= ScreenWidth then cx := ScreenWidth - 1;
-      cy := ScreenHeight - 1;
-      SetCursorPos(cx, cy);
-      SetCursorType(crUnderline);
+      if cx >= ScrW then cx := ScrW - 1;
+      cy := ScrH - 1;
+      ScrSetCursor(cx, cy, True);
     end else
-      SetCursorType(crHidden);
+      ScrSetCursor(0, 0, False);
     if quit <> qNone then Break;
     if WaitInput(k) then begin
       lastInput := GetTickCount64;
       if blank then begin
         blank := False;
-        UpdateScreen(True);
+        ScrInvalidate;
       end else begin
         OnKey(k);
         if not ses.opts.keyAhead then KeysFlush;
@@ -312,8 +296,7 @@ procedure TApp.RunShell;
 var
   sh: string;
 begin
-  KeysDone;
-  DoneVideo;
+  ScrClose;
   WriteLn('Type EXIT to return to LIST.');
   {$IFDEF WINDOWS}
   sh := GetEnvironmentVariable('COMSPEC');
@@ -326,10 +309,9 @@ begin
     ExecuteProcess(sh, '');
   except
   end;
-  InitVideo;
+  ScrOpen;
   KeysInit;
-  ClearScreen;
-  UpdateScreen(True);
+  ScrInvalidate;
 end;
 
 { ---------------------------------------------------------------- drawing }
@@ -376,7 +358,7 @@ begin
     for i := 0 to High(HELP2) do rows[i] := HELP2[i];
   end;
   for row := 0 to High(rows) do begin
-    if row >= ScreenHeight - 1 then Break;
+    if row >= ScrH - 1 then Break;
     l := rows[row];
     if (Pos('KEYS', l) > 0) or (Pos('NAVIGATION', l) > 0) then fg := 14 else fg := ses.opts.textFg;
     ScrPuts(0, row, l, fg, ses.opts.textBg);
@@ -389,11 +371,11 @@ var
   e: TEntry;
   size: string;
 begin
-  w := ScreenWidth - 4; if w > 64 then w := 64;
-  h := ScreenHeight - 3; if h > 24 then h := 24;
+  w := ScrW - 4; if w > 64 then w := 64;
+  h := ScrH - 3; if h > 24 then h := 24;
   if (w < 20) or (h < 5) then Exit;
-  x := (ScreenWidth - w) div 2;
-  y := (ScreenHeight - 1 - h) div 2;
+  x := (ScrW - w) div 2;
+  y := (ScrH - 1 - h) div 2;
   Boxed(x, y, w, h, 'Select file - ' + menuDir);
   for r := 0 to h - 3 do begin
     i := menuScroll + r;
@@ -440,9 +422,9 @@ begin
   lines[15] := 'Markdown (.md) .. ' + OnOff(ses.opts.md) + '   (md)';
   w := 50;
   h := Length(lines) + 2;
-  if (ScreenWidth < w) or (ScreenHeight < h + 1) then Exit;
-  x := (ScreenWidth - w) div 2;
-  y := (ScreenHeight - 1 - h) div 2;
+  if (ScrW < w) or (ScrH < h + 1) then Exit;
+  x := (ScrW - w) div 2;
+  y := (ScrH - 1 - h) div 2;
   Boxed(x, y, w, h, 'Toggles');
   for i := 0 to High(lines) do ScrPuts(x + 3, y + 1 + i, lines[i], ses.opts.statFg, ses.opts.statBg);
 end;
@@ -455,7 +437,7 @@ var
   v: TViewer;
   fp: PFind;
 begin
-  w := ScreenWidth; h := ScreenHeight;
+  w := ScrW; h := ScrH;
   ScrClear(ses.opts.textFg, ses.opts.textBg);
   if h < 3 then Exit;
   body := h - 1;
@@ -798,7 +780,7 @@ var
   p: string;
 begin
   n := Length(menuEntries);
-  vis := ScreenHeight - 3;
+  vis := ScrH - 3;
   if vis > 24 then vis := 24;
   vis := vis - 2;
   if vis < 1 then vis := 1;

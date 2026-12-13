@@ -21,7 +21,7 @@ fi
 if [ "$1" = console ] || [ "$1" = installer ]; then
   # the console viewer is plain FPC (no Lazarus): the same cache supplies the Windows units
   [ -d "$WIN64/fpcsrc/packages/regexpr/units/x86_64-win64" ] || { echo "the win64 cache is missing: build the GUI first (make win)"; exit 1; }
-  PPC_CONFIG_PATH=$WIN64 "$FPCUP/fpc/bin/x86_64-linux/ppcrossx64" -Twin64 -Px86_64 -O2 -Xs -FUbuild/win-units -Fusrc -Fumkrtl/src -Fimkrtl/src \
+  PPC_CONFIG_PATH=$WIN64 "$FPCUP/fpc/bin/x86_64-linux/ppcrossx64" -Twin64 -Px86_64 -O2 -Xs -FUbuild/win-units -Fusrc -Fumkrtl/src -Fimkrtl/src -Fumktui/src -Fimktui/src \
     -obuild/mklist.exe src/mklist.pas > build/win-units/log.txt 2>&1 || { grep -i "error\|fatal" build/win-units/log.txt | tail; exit 1; }
   echo "build/mklist.exe  ($(du -h build/mklist.exe | cut -f1))"
 fi
