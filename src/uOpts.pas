@@ -4,7 +4,7 @@ unit uOpts;
 
 interface
 
-uses SysUtils, Classes;
+uses SysUtils, Classes, MKFile;
 
 const
   MIN_MEM = 64 * 1024;
@@ -67,11 +67,11 @@ var
   big: Int64;
 begin
   if CfgPath = '' then Exit;
-  if not FileExists(CfgPath) then Exit;
+  if not mfFileExists(CfgPath) then Exit;
   sl := TStringList.Create;
   try
     try
-      sl.LoadFromFile(CfgPath);
+      mfLoadList(sl, CfgPath);
     except
       Exit;
     end;
@@ -123,7 +123,7 @@ var
 begin
   Result := CfgPath;
   if Result = '' then raise Exception.Create('no config directory');
-  ForceDirectories(ConfigDir);
+  mfForceDirs(ConfigDir);
   sl := TStringList.Create;
   try
     sl.Add('wrap=' + B(o.wrap)); sl.Add('tabs=' + B(o.tabs)); sl.Add('ruler=' + B(o.ruler));
@@ -134,7 +134,7 @@ begin
     sl.Add('stat_fg=' + IntToStr(o.statFg)); sl.Add('stat_bg=' + IntToStr(o.statBg));
     sl.Add('find_fg=' + IntToStr(o.findFg)); sl.Add('find_bg=' + IntToStr(o.findBg));
     sl.Add('max_mem=' + IntToStr(o.maxMem)); sl.Add('remember=' + B(o.remember));
-    sl.SaveToFile(Result);
+    mfSaveList(sl, Result);
   finally
     sl.Free;
   end;

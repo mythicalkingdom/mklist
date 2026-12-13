@@ -7,7 +7,7 @@ unit uViewer;
 
 interface
 
-uses SysUtils, RegExpr, uOpts, uCP437, uScreen;
+uses SysUtils, RegExpr, MKFile, uOpts, uCP437, uScreen;
 
 const
   MIN_LIMIT = 64 * 1024;
@@ -82,7 +82,7 @@ type
     hasRuler: Boolean;
 
     constructor Create;
-    procedure Assign(src: TViewer);
+    procedure CopyFrom(src: TViewer);
     procedure OpenFile(const APath: string; ALimit: Int64);
     procedure MakeStream(const AName: string);
     function InputPending: Boolean;
@@ -735,7 +735,7 @@ begin
   byOffset := False; atEof := True; botOff := 0;
 end;
 
-procedure TViewer.Assign(src: TViewer);
+procedure TViewer.CopyFrom(src: TViewer);
 begin
   path := src.path; name := src.name; mtime := src.mtime;
   data := src.data; starts := src.starts; utf8 := src.utf8; isMd := src.isMd;
@@ -775,10 +775,10 @@ var
   dt: TDateTime;
   age: LongInt;
 begin
-  if DirectoryExists(APath) then raise Exception.Create('is a directory');
-  if FindFirst(APath, faAnyFile, sr) <> 0 then raise Exception.Create('cannot open file');
+  if mfDirExists(APath) then raise Exception.Create('is a directory');
+  if mfFindFirst(APath, faAnyFile, sr) <> 0 then raise Exception.Create('cannot open file');
   fileLen := sr.Size;
-  FindClose(sr);
+  mfFindClose(sr);
   path := APath;
   name := ExtractFileName(APath);
   ext := LowerCase(ExtractFileExt(APath));
@@ -814,7 +814,7 @@ begin
   SetLength(buf, 0);
   Result := 0;
   if len <= 0 then Exit;
-  h := FileOpen(path, fmOpenRead or fmShareDenyNone);
+  h := mfFileOpen(path, fmOpenRead or fmShareDenyNone);
   if h = THandle(-1) then raise Exception.Create('cannot open ' + path);
   try
     if FileSeek(h, off, fsFromBeginning) < 0 then Exit;
@@ -852,7 +852,7 @@ var
   i: Integer;
 begin
   Result := 0;
-  h := FileOpen(path, fmOpenRead or fmShareDenyNone);
+  h := mfFileOpen(path, fmOpenRead or fmShareDenyNone);
   if h = THandle(-1) then Exit;
   try
     if FileSeek(h, a, fsFromBeginning) < 0 then Exit;
@@ -1098,9 +1098,9 @@ begin
   if path = '' then Exit;
   { read the flag before the size so the final bytes are never missed }
   d := (not isStream) or streamDone;
-  if FindFirst(path, faAnyFile, sr) <> 0 then Exit;
+  if mfFindFirst(path, faAnyFile, sr) <> 0 then Exit;
   len := sr.Size;
-  FindClose(sr);
+  mfFindClose(sr);
   Result := (len <> fileLen) or (d <> wasDone);
   wasDone := d;
   if len < fileLen then begin
@@ -1145,7 +1145,7 @@ begin
   exact := False;
   Result := 0;
   if n = 0 then begin exact := True; Exit; end;
-  h := FileOpen(path, fmOpenRead or fmShareDenyNone);
+  h := mfFileOpen(path, fmOpenRead or fmShareDenyNone);
   if h = THandle(-1) then Exit;
   try
     SetLength(buf, 1 shl 16);

@@ -55,6 +55,10 @@ view with real bold / italic for ANSI, man-page and Markdown formatting, a find 
 selection and copy, scroll bar for huge files, light and dark themes. It shares the viewing core with the terminal
 program (`src/uViewer.pas`, `src/uSession.pas`); `gui/` holds the front end. See [gui/README.md](gui/README.md).
 
+## Shared code
+
+The units that the MK programs have in common are git submodules: `mkrtl` (file calls through `MKFile`, `MKCp437`, `MKFold` ...) and `mktui` (a text user interface library, not used yet). Clone with `git clone --recursive`, or run `git submodule update --init` in an existing clone. Every file call in `src/` goes through `MKFile` (`python3 mkrtl/tests/filecalls.py src` checks it); non-CP437 characters in the terminal viewer are shown as the nearest CP437 character (`MKFold`).
+
 ## Packages
 
 - `make deb` builds `build/mklist_<version>_<arch>.deb` (terminal viewer, and `mklistg` with its menu entry and icons when Lazarus is available).

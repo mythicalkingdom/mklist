@@ -15,7 +15,7 @@ lazbuild --ws=win32 gui\mklistg.lpi
 if errorlevel 1 exit /b 1
 echo built: build\mklistg.exe
 if not exist build\win-units mkdir build\win-units
-fpc -O2 -Xs -FUbuild\win-units -Fusrc -obuild\mklist.exe src\mklist.pas
+fpc -O2 -Xs -FUbuild\win-units -Fusrc -Fumkrtl\src -Fimkrtl\src -obuild\mklist.exe src\mklist.pas
 if errorlevel 1 exit /b 1
 echo built: build\mklist.exe
 endlocal

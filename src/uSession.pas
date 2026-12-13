@@ -6,7 +6,7 @@ unit uSession;
 
 interface
 
-uses SysUtils, Classes, RegExpr, uOpts, uViewer, uSpool;
+uses SysUtils, Classes, RegExpr, MKFile, uOpts, uViewer, uSpool;
 
 type
   TSession = class
@@ -75,15 +75,15 @@ var
 begin
   tmp := TStringList.Create;
   try
-    if (Pos('*', spec) > 0) or (Pos('?', spec) > 0) or DirectoryExists(spec) then begin
-      if DirectoryExists(spec) then begin dir := IncludeTrailingPathDelimiter(spec); pat := '*'; end
+    if (Pos('*', spec) > 0) or (Pos('?', spec) > 0) or mfDirExists(spec) then begin
+      if mfDirExists(spec) then begin dir := IncludeTrailingPathDelimiter(spec); pat := '*'; end
       else begin dir := ExtractFilePath(spec); pat := ExtractFileName(spec); end;
-      if FindFirst(dir + '*', faAnyFile, sr) = 0 then begin
+      if mfFindFirst(dir + '*', faAnyFile, sr) = 0 then begin
         repeat
           nm := sr.Name;
           if ((sr.Attr and faDirectory) = 0) and Wild(pat, nm, 1, 1) then tmp.Add(dir + nm);
-        until FindNext(sr) <> 0;
-        FindClose(sr);
+        until mfFindNext(sr) <> 0;
+        mfFindClose(sr);
       end;
       SortStrings(tmp);
     end else
@@ -97,7 +97,7 @@ end;
 
 function PosKey(const p: string): string;
 begin
-  Result := ExpandFileName(p);
+  Result := mfExpand(p);
 end;
 
 constructor TSession.Create(AFiles: TStringList; AHex: Boolean; AMem: Int64; ASpool: TSpool);
@@ -117,8 +117,8 @@ begin
   d := ConfigDir;
   if d <> '' then begin
     d := IncludeTrailingPathDelimiter(d);
-    if FileExists(d + 'positions.txt') then try positions.LoadFromFile(d + 'positions.txt'); except end;
-    if FileExists(d + 'history.txt') then try history.LoadFromFile(d + 'history.txt'); except end;
+    if mfFileExists(d + 'positions.txt') then try mfLoadList(positions, d + 'positions.txt'); except end;
+    if mfFileExists(d + 'history.txt') then try mfLoadList(history, d + 'history.txt'); except end;
   end;
 end;
 
@@ -192,14 +192,14 @@ begin
   d := ConfigDir;
   if d = '' then Exit;
   try
-    ForceDirectories(d);
+    mfForceDirs(d);
     d := IncludeTrailingPathDelimiter(d);
-    positions.SaveToFile(d + 'positions.txt');
+    mfSaveList(positions, d + 'positions.txt');
     h := TStringList.Create;
     try
       for i := history.Count - 200 to history.Count - 1 do
         if i >= 0 then h.Add(history[i]);
-      h.SaveToFile(d + 'history.txt');
+      mfSaveList(h, d + 'history.txt');
     finally
       h.Free;
     end;

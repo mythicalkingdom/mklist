@@ -8,7 +8,7 @@ unit uSpool;
 
 interface
 
-uses SysUtils {$IFDEF UNIX}, BaseUnix {$ENDIF} {$IFDEF WINDOWS}, Windows {$ENDIF};
+uses SysUtils {$IFDEF UNIX}, BaseUnix {$ENDIF} {$IFDEF WINDOWS}, Windows {$ENDIF}, MKFile;
 
 type
   TSpool = class
@@ -27,7 +27,7 @@ type
     inH: THandle;
     {$ENDIF}
     buf: array[0..65535] of Byte;
-    procedure Append(n: Integer);
+    procedure AddData(n: Integer);
   end;
 
 implementation
@@ -49,9 +49,9 @@ begin
   outH := FileCreate(path);
   if outH = THandle(-1) then raise Exception.Create('cannot create ' + path);
   {$IFDEF UNIX}
-  fpChmod(path, &600);
+  mfFpChmod(path, &600);
   fd := fpDup(0);
-  tty := fpOpen('/dev/tty', O_RDWR);
+  tty := mfFpOpen('/dev/tty', O_RDWR);
   if tty >= 0 then begin
     fpDup2(tty, 0);
     fpClose(tty);
@@ -69,7 +69,7 @@ begin
   {$ENDIF}
 end;
 
-procedure TSpool.Append(n: Integer);
+procedure TSpool.AddData(n: Integer);
 begin
   FileWrite(outH, buf[0], n);
 end;
@@ -86,7 +86,7 @@ begin
   for i := 1 to 16 do begin
     {$IFDEF UNIX}
     n := fpRead(fd, buf, SizeOf(buf));
-    if n > 0 then begin Append(n); Result := True; end
+    if n > 0 then begin AddData(n); Result := True; end
     else if n = 0 then begin done := True; Result := True; Break; end
     else begin
       if fpGetErrno <> ESysEAGAIN then begin done := True; Result := True; end;
@@ -99,7 +99,7 @@ begin
     if avail = 0 then Break;
     if avail > SizeOf(buf) then avail := SizeOf(buf);
     if (not ReadFile(inH, buf, avail, got, nil)) or (got = 0) then begin done := True; Result := True; Break; end;
-    Append(got);
+    AddData(got);
     Result := True;
     {$ENDIF}
   end;

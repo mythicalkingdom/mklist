@@ -9,11 +9,11 @@ SRC     = src
 BUILD   = build
 BIN     = $(BUILD)/mklist
 
-SOURCES = $(addprefix $(SRC)/,mklist.pas uApp.pas uSession.pas uViewer.pas uScreen.pas uOpts.pas uCP437.pas uSpool.pas uKeys.pas)
+SOURCES = $(addprefix $(SRC)/,mklist.pas uApp.pas uSession.pas uViewer.pas uScreen.pas uOpts.pas uCP437.pas uSpool.pas uKeys.pas) $(wildcard mkrtl/src/*.pas)
 
 $(BIN): $(SOURCES)
 	@mkdir -p $(BUILD)
-	$(FPC) $(FLAGS) -Fu$(SRC) -o$(BIN) $(SRC)/mklist.pas
+	$(FPC) $(FLAGS) -Fu$(SRC) -Fumkrtl/src -Fimkrtl/src -o$(BIN) $(SRC)/mklist.pas
 
 mklist: $(BIN)
 

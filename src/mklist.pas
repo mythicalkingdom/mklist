@@ -5,7 +5,7 @@ program mklist;
 
 uses
   SysUtils, Classes, {$IFDEF UNIX} BaseUnix, termio, {$ENDIF} {$IFDEF WINDOWS} Windows, {$ENDIF}
-  Video, uOpts, uSpool, uKeys, uApp, uSession;
+  Video, MKFile, uOpts, uSpool, uKeys, uApp, uSession;
 
 const
   VERSION = '0.1.0';
@@ -57,7 +57,7 @@ begin
   for i := 0 to items.Count - 1 do begin
     if items[i] = '-' then CopyHandle(StdInputHandle)
     else begin
-      h := FileOpen(items[i], fmOpenRead or fmShareDenyNone);
+      h := mfFileOpen(items[i], fmOpenRead or fmShareDenyNone);
       if h = THandle(-1) then
         WriteLn(StdErr, 'mklist: cannot open ', items[i])
       else begin
@@ -115,7 +115,7 @@ begin
       { unknown options are ignored so that PAGER=mklist works with tools that pass flags }
     else begin
       pathArgs := True;
-      if DirectoryExists(a) and (Pos('*', a) = 0) and (Pos('?', a) = 0) then menuDir := a
+      if mfDirExists(a) and (Pos('*', a) = 0) and (Pos('?', a) = 0) then menuDir := a
       else ExpandSpec(a, items);
     end;
     Inc(i);

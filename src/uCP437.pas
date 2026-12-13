@@ -6,8 +6,25 @@ unit uCP437;
 
 interface
 
+var
+  { code page 437 -> Unicode: 0..127 are the PC's glyphs (smiley, card suits ...); 128..255 come from MKCp437 }
+  Cp437Uni: array[0..255] of Word;
+
+
+{ Decode one UTF-8 sequence from p (avail bytes). Returns its length, or 0 if invalid. }
+function Utf8Decode(p: PByte; avail: Int64; out cp: Cardinal): Integer;
+{ CP437 byte for a Unicode code point, or -1 if there is none. }
+function UniToCp437(cp: Cardinal): Integer;
+function IsZeroWidth(cp: Cardinal): Boolean;
+{ Number of characters (not bytes) in a UTF-8 string. }
+function Utf8Len(const s: string): Integer;
+
+implementation
+
+uses MKCp437, MKFold;
+
 const
-  Cp437Uni: array[0..255] of Word = (
+  Cp437Low: array[0..127] of Word = (
     $0020, $263A, $263B, $2665, $2666, $2663, $2660, $2022,
     $25D8, $25CB, $25D9, $2642, $2640, $266A, $266B, $263C,
     $25BA, $25C4, $2195, $203C, $00B6, $00A7, $25AC, $21A8,
@@ -23,34 +40,8 @@ const
     $0060, $0061, $0062, $0063, $0064, $0065, $0066, $0067,
     $0068, $0069, $006A, $006B, $006C, $006D, $006E, $006F,
     $0070, $0071, $0072, $0073, $0074, $0075, $0076, $0077,
-    $0078, $0079, $007A, $007B, $007C, $007D, $007E, $2302,
-    $00C7, $00FC, $00E9, $00E2, $00E4, $00E0, $00E5, $00E7,
-    $00EA, $00EB, $00E8, $00EF, $00EE, $00EC, $00C4, $00C5,
-    $00C9, $00E6, $00C6, $00F4, $00F6, $00F2, $00FB, $00F9,
-    $00FF, $00D6, $00DC, $00A2, $00A3, $00A5, $20A7, $0192,
-    $00E1, $00ED, $00F3, $00FA, $00F1, $00D1, $00AA, $00BA,
-    $00BF, $2310, $00AC, $00BD, $00BC, $00A1, $00AB, $00BB,
-    $2591, $2592, $2593, $2502, $2524, $2561, $2562, $2556,
-    $2555, $2563, $2551, $2557, $255D, $255C, $255B, $2510,
-    $2514, $2534, $252C, $251C, $2500, $253C, $255E, $255F,
-    $255A, $2554, $2569, $2566, $2560, $2550, $256C, $2567,
-    $2568, $2564, $2565, $2559, $2558, $2552, $2553, $256B,
-    $256A, $2518, $250C, $2588, $2584, $258C, $2590, $2580,
-    $03B1, $00DF, $0393, $03C0, $03A3, $03C3, $00B5, $03C4,
-    $03A6, $0398, $03A9, $03B4, $221E, $03C6, $03B5, $2229,
-    $2261, $00B1, $2265, $2264, $2320, $2321, $00F7, $2248,
-    $00B0, $2219, $00B7, $221A, $207F, $00B2, $25A0, $0020
+    $0078, $0079, $007A, $007B, $007C, $007D, $007E, $2302
   );
-
-{ Decode one UTF-8 sequence from p (avail bytes). Returns its length, or 0 if invalid. }
-function Utf8Decode(p: PByte; avail: Int64; out cp: Cardinal): Integer;
-{ CP437 byte for a Unicode code point, or -1 if there is none. }
-function UniToCp437(cp: Cardinal): Integer;
-function IsZeroWidth(cp: Cardinal): Boolean;
-{ Number of characters (not bytes) in a UTF-8 string. }
-function Utf8Len(const s: string): Integer;
-
-implementation
 
 var
   Rev: array[0..65535] of Byte;
@@ -85,10 +76,16 @@ begin
 end;
 
 function UniToCp437(cp: Cardinal): Integer;
+var
+  f: String;
 begin
-  if cp > 65535 then Exit(-1);
-  if Rev[cp] = 0 then Exit(-1);
-  Result := Rev[cp];
+  Result := -1;
+  if cp > 65535 then Exit;
+  if Rev[cp] <> 0 then Exit(Rev[cp]);
+  { no such character: the nearest one CP437 has (an accented letter as the letter, typographic punctuation
+    as ASCII, ...), when that is one character }
+  f := FoldChar(LongInt(cp));
+  if Length(f) = 1 then Result := Ord(f[1]);
 end;
 
 function IsZeroWidth(cp: Cardinal): Boolean;
@@ -114,7 +111,14 @@ end;
 
 var
   i: Integer;
+  u: String;
+  cp: Cardinal;
 initialization
+  for i := 0 to 127 do Cp437Uni[i] := Cp437Low[i];
+  for i := 128 to 255 do begin
+    u := Cp437ToUtf8(i);
+    if Utf8Decode(@u[1], Length(u), cp) > 0 then Cp437Uni[i] := cp else Cp437Uni[i] := $20;
+  end;
   FillChar(Rev, SizeOf(Rev), 0);
   for i := 255 downto 1 do
     if Cp437Uni[i] <> 0 then Rev[Cp437Uni[i]] := i;

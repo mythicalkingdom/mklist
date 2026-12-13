@@ -4,7 +4,7 @@ unit uApp;
 
 interface
 
-uses SysUtils, Classes, RegExpr, Video, {$IFDEF UNIX} BaseUnix, Unix, termio, {$ENDIF}
+uses SysUtils, Classes, RegExpr, MKFile, Video, {$IFDEF UNIX} BaseUnix, Unix, termio, {$ENDIF}
      uOpts, uCP437, uScreen, uViewer, uSpool, uKeys, uSession;
 
 type
@@ -188,7 +188,7 @@ begin
     ses.wins[0].Free;
     ses.wins[0] := OpenViewer(0);
   end else begin
-    if AMenuDir <> '' then MenuLoad(AMenuDir) else MenuLoad(GetCurrentDir);
+    if AMenuDir <> '' then MenuLoad(AMenuDir) else MenuLoad(mfGetCurrentDir);
     mode := mMenu;
   end;
   lastInput := GetTickCount64;
@@ -721,7 +721,7 @@ begin
     'w': begin
       if Length(ses.wins) = 1 then begin
         nv := TViewer.Create;
-        nv.Assign(ses.wins[0]);
+        nv.CopyFrom(ses.wins[0]);
         SetLength(ses.wins, 2);
         ses.wins[1] := nv;
         ses.active := 1;
@@ -744,11 +744,11 @@ var
   n, i, j: Integer;
   tmp: TEntry;
 begin
-  menuDir := ExpandFileName(dir);
+  menuDir := mfExpand(dir);
   if (Length(menuDir) > 1) and (menuDir[Length(menuDir)] = PathDelim) then
     SetLength(menuDir, Length(menuDir) - 1);
   SetLength(menuEntries, 0);
-  if FindFirst(IncludeTrailingPathDelimiter(menuDir) + '*', faAnyFile, sr) = 0 then begin
+  if mfFindFirst(IncludeTrailingPathDelimiter(menuDir) + '*', faAnyFile, sr) = 0 then begin
     repeat
       if (sr.Name = '.') or (sr.Name = '..') then Continue;
       e.name := sr.Name;
@@ -756,8 +756,8 @@ begin
       e.size := sr.Size;
       SetLength(menuEntries, Length(menuEntries) + 1);
       menuEntries[High(menuEntries)] := e;
-    until FindNext(sr) <> 0;
-    FindClose(sr);
+    until mfFindNext(sr) <> 0;
+    mfFindClose(sr);
   end;
   { directories first, then by name }
   n := Length(menuEntries);
@@ -784,8 +784,8 @@ procedure TApp.OpenMenu;
 var
   d: string;
 begin
-  d := ExtractFilePath(ExpandFileName(ses.wins[ses.active].path));
-  if (ses.wins[ses.active].path = '') or (d = '') then d := GetCurrentDir;
+  d := ExtractFilePath(mfExpand(ses.wins[ses.active].path));
+  if (ses.wins[ses.active].path = '') or (d = '') then d := mfGetCurrentDir;
   MenuLoad(d);
   mode := mMenu;
 end;
@@ -993,16 +993,16 @@ begin
   end;
   try
     if append then begin
-      if FileExists(name) then begin
-        fs := TFileStream.Create(name, fmOpenReadWrite);
+      if mfFileExists(name) then begin
+        fs := mfOpenStream(name, fmOpenReadWrite);
         fs.Seek(0, soEnd);
-      end else fs := TFileStream.Create(name, fmCreate);
+      end else fs := mfOpenStream(name, fmCreate);
     end else begin
-      if FileExists(name) then begin
+      if mfFileExists(name) then begin
         msg := name + ' exists - use append (Alt-O) or another name';
         Exit;
       end;
-      fs := TFileStream.Create(name, fmCreate);
+      fs := mfOpenStream(name, fmCreate);
     end;
     try
       fs.WriteBuffer(b[0], Length(b));
@@ -1032,13 +1032,13 @@ begin
   end;
   try
     {$IFDEF WINDOWS}
-    AssignFile(f, 'PRN');
-    Rewrite(f, 1);
+    mfAssign(f, 'PRN');
+    mfRewrite(f, 1);
     BlockWrite(f, b[0], Length(b));
     CloseFile(f);
     {$ELSE}
     tmp := IncludeTrailingPathDelimiter(GetTempDir(False)) + 'list-print-' + IntToStr(GetProcessID) + '.tmp';
-    fs := TFileStream.Create(tmp, fmCreate);
+    fs := mfOpenStream(tmp, fmCreate);
     try
       fs.WriteBuffer(b[0], Length(b));
     finally
