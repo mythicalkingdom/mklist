@@ -33,11 +33,14 @@ var
   la: TTuiKey;          { one event read ahead (KeyPending) }
   haveLa: Boolean;
   bytesQ: string;       { the rest of a UTF-8 character: its bytes are delivered one by one }
+  synth: TKey;          { a key repeated: one turn of the mouse wheel is three Up or Down keys }
+  synthN: Integer;
 
 procedure KeysInit;
 begin
   haveLa := False;
   bytesQ := '';
+  synthN := 0;
 end;
 
 procedure KeysDone;
@@ -62,6 +65,7 @@ end;
 function Convert(const e: TTuiKey; out k: TKey): Boolean;
 var
   s: string;
+  i: Integer;
 begin
   Result := True;
   k.kind := kNone; k.ch := #0; k.n := 0;
@@ -98,6 +102,23 @@ begin
       else
         Result := False;
       end;
+    kkMouse:
+      if (e.Act = maWheelUp) or (e.Act = maWheelDown) then begin
+        { the wheel: three lines, a page with Shift or Ctrl }
+        if (e.Mods and (kmShift or kmCtrl)) <> 0 then begin
+          if e.Act = maWheelUp then k.kind := kPgUp else k.kind := kPgDn;
+        end else begin
+          if e.Act = maWheelUp then k.kind := kUp else k.kind := kDown;
+          synth := k; synthN := 2;
+        end;
+      end else Result := False;
+    kkPaste: begin
+      { pasted text: typed in, without the control characters }
+      s := '';
+      for i := 1 to Length(e.Text) do if (Byte(e.Text[i]) >= 32) and (Byte(e.Text[i]) <> 127) then s := s + e.Text[i];
+      if s = '' then Result := False
+      else begin k.kind := kChar; k.ch := s[1]; bytesQ := Copy(s, 2, Length(s)); end;
+    end;
   else
     Result := False;
   end;
@@ -108,6 +129,10 @@ var
   e: TTuiKey;
 begin
   k.kind := kNone; k.ch := #0; k.n := 0;
+  if synthN > 0 then begin
+    k := synth; Dec(synthN);
+    Exit(True);
+  end;
   if bytesQ <> '' then begin
     k.kind := kChar; k.ch := bytesQ[1];
     Delete(bytesQ, 1, 1);
@@ -122,7 +147,7 @@ end;
 
 function KeyPending: Boolean;
 begin
-  if (bytesQ <> '') or haveLa then Exit(True);
+  if (bytesQ <> '') or haveLa or (synthN > 0) then Exit(True);
   haveLa := TuiReadKey(la, 0);
   Result := haveLa;
 end;
@@ -132,6 +157,7 @@ var
   e: TTuiKey;
 begin
   bytesQ := '';
+  synthN := 0;
   haveLa := False;
   while TuiReadKey(e, 0) do ;
 end;

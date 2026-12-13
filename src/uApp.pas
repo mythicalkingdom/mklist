@@ -19,6 +19,7 @@ type
   TApp = class
   public
     ses: TSession;
+    mouseApplied: Boolean;
     constructor Create(AFiles: TStringList; const AMenuDir: string; AHex: Boolean; AMem: Int64;
                        ASpool: TSpool);
     procedure Run;
@@ -100,7 +101,7 @@ const
     '    re PATTERN | rex PAT     regex search, any case / exact (per line, byte-wise)',
     '    bytes 41 42 0D 0A        search for hex bytes',
     '    follow | remember        tail the file / remember the last position',
-    '    hex | text | wrap | tabs | ruler | junk | ansi | md | hibit 7|8|*',
+    '    hex | text | wrap | tabs | ruler | junk | ansi | md | mouse | hibit 7|8|*',
     '    open SPEC | insert SPEC | files | nextfile | firstfile',
     '    copy FILE | append FILE | print | mark top|bottom|clear | recall',
     '    windows | save | toggles | dos | help | quit | exit',
@@ -275,6 +276,7 @@ begin
     end else
       ScrSetCursor(0, 0, False);
     if quit <> qNone then Break;
+    if ses.opts.mouse <> mouseApplied then begin ScrMouse(ses.opts.mouse); mouseApplied := ses.opts.mouse; end;
     if WaitInput(k) then begin
       lastInput := GetTickCount64;
       if blank then begin
@@ -309,7 +311,8 @@ begin
     ExecuteProcess(sh, '');
   except
   end;
-  ScrOpen;
+  ScrOpen(ses.opts.mouse);
+  mouseApplied := ses.opts.mouse;
   KeysInit;
   ScrInvalidate;
 end;
@@ -403,7 +406,7 @@ begin
     2: hb := '* (filter)';
   else hb := '8 (all)';
   end;
-  SetLength(lines, 16);
+  SetLength(lines, 17);
   lines[0] := 'Hex mode ........ ' + OnOff(v.hex) + '   (Alt-H)';
   lines[1] := 'Wrap long lines . ' + OnOff(ses.opts.wrap) + '   (W)';
   lines[2] := 'Tabs ............ ' + OnOff(ses.opts.tabs) + '   (Alt-T)';
@@ -420,6 +423,7 @@ begin
   lines[13] := 'Remember pos .... ' + OnOff(ses.opts.remember) + '   (remember)';
   lines[14] := 'ANSI/man codes .. ' + OnOff(ses.opts.ansi) + '   (Alt-Q)';
   lines[15] := 'Markdown (.md) .. ' + OnOff(ses.opts.md) + '   (md)';
+  lines[16] := 'Mouse wheel ..... ' + OnOff(ses.opts.mouse) + '   (mouse)';
   w := 50;
   h := Length(lines) + 2;
   if (ScrW < w) or (ScrH < h + 1) then Exit;
@@ -1088,6 +1092,10 @@ begin
   else if cmd = 'md' then begin
     ses.opts.md := not ses.opts.md;
     if ses.opts.md then msg := 'Markdown shown formatted (.md files)' else msg := 'Markdown shown raw';
+  end
+  else if cmd = 'mouse' then begin
+    ses.opts.mouse := not ses.opts.mouse;
+    if ses.opts.mouse then msg := 'Mouse wheel scrolls (Shift+drag selects text)' else msg := 'Mouse off: the terminal selects text';
   end
   else if cmd = 'hibit' then begin
     if arg = '7' then ses.opts.hibit := 1 else if arg = '*' then ses.opts.hibit := 2 else ses.opts.hibit := 0;

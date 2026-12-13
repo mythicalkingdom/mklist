@@ -159,7 +159,7 @@ begin
     end;
   end;
 
-  ScrOpen;
+  ScrOpen(app.ses.opts.mouse);
   KeysInit;
   try
     app.Run;

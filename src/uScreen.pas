@@ -9,8 +9,10 @@ interface
 uses TuiCell, TuiScreen, TuiTerm, uCP437;
 
 { the terminal on (raw mode, alternate screen) and off }
-function ScrOpen: Boolean;
+function ScrOpen(mouse: Boolean): Boolean;
 procedure ScrClose;
+{ the mouse reports (the wheel) on or off }
+procedure ScrMouse(on: Boolean);
 { the terminal has another size: follow it; True when it changed }
 function ScrCheckResize: Boolean;
 { the terminal shows something else (after a shell): the next flush redraws everything }
@@ -41,13 +43,14 @@ begin
   if (not Result) or (c < 1) or (r < 1) then begin c := 80; r := 25; end;
 end;
 
-function ScrOpen: Boolean;
+function ScrOpen(mouse: Boolean): Boolean;
 var
   c, r: Integer;
 begin
   Size(c, r);
   if scr <> nil then scr.Free;
   scr := TTuiScreen.Create(c, r, TuiTermDepth);
+  scr.Mouse := mouse;
   Result := scr.Open;
   curOn := False;
 end;
@@ -55,6 +58,11 @@ end;
 procedure ScrClose;
 begin
   if scr <> nil then scr.Close;
+end;
+
+procedure ScrMouse(on: Boolean);
+begin
+  if on then TuiKeysOn else TuiKeysOff;
 end;
 
 function ScrCheckResize: Boolean;

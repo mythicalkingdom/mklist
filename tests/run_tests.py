@@ -79,6 +79,21 @@ def text_view(env):
 
 
 @test
+def mouse_wheel(env):
+    big(env)
+    s = env.start("big.txt")
+    eq(s.first_line_no(), 1, "start")
+    s.send("\x1b[<65;10;5M")            # wheel down: three lines
+    eq(s.first_line_no(), 4, "wheel down scrolls 3 lines")
+    s.send("\x1b[<64;10;5M")            # wheel up
+    eq(s.first_line_no(), 1, "wheel up scrolls back")
+    s.send("\x1b[<69;10;5M")            # Shift+wheel down: a page
+    expect(s.first_line_no() > 10, "Shift+wheel pages: %s" % s.first_line_no())
+    s.send(":mouse\r")                   # the mouse command switches it off
+    expect("Mouse off" in s.bottom(), s.bottom())
+
+
+@test
 def hex_view(env):
     env.write("a.txt", "10 FORI=1TO3:PRINTI;:NEXTI\r\n20 OPEN\r\n")
     s = env.start("a.txt")
