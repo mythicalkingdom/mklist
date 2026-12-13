@@ -1,0 +1,6 @@
+[submodule "mkrtl"]
+	path = mkrtl
+	url = https://github.com/mythicalkingdom/mkrtl.git
+[submodule "mktui"]
+	path = mktui
+	url = https://github.com/mythicalkingdom/mktui.git
