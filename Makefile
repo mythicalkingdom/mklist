@@ -49,6 +49,11 @@ deb: $(BIN)
 	@$(MAKE) gui || echo "mklistg could not be built (Lazarus with BGRABitmap and BGRAControls is needed): packaging without it"
 	tools/mkdeb.sh
 
+# 64 bit ARM Linux (Raspberry Pi, ARM servers): cross-compile mklist and build build/mklist_<version>_arm64.deb (no GUI)
+arm64:
+	tools/cross-arm64.sh
+	tools/mkdeb.sh arm64
+
 # Windows, cross-compiled on Linux (see tools/cross-win64.sh): build/mklistg.exe (win), build/mklist.exe (win-console), and
 # the Inno Setup installer with both, built under wine (installer)
 win:
@@ -72,4 +77,4 @@ test-gui:
 clean:
 	rm -rf $(BUILD)
 
-.PHONY: mklist gui install uninstall deb win win-console installer test test-gui clean
+.PHONY: mklist gui install uninstall deb arm64 win win-console installer test test-gui clean

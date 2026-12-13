@@ -1,18 +1,27 @@
 #!/bin/sh
-# Build a Debian package from the build/ directory:  tools/mkdeb.sh  (or make deb)
+# Build a Debian package from the build/ directory:  tools/mkdeb.sh [arm64]  (or make deb, make arm64)
 #   build/mklist_<version>_<arch>.deb  with the terminal viewer, the documents and, if build/mklistg exists
 #   (make gui), the GUI viewer with its menu entry and icons.  Run make (and make gui) first.
+#   arm64: build/mklist_<version>_arm64.deb with the terminal viewer cross-compiled by tools/cross-arm64.sh (no GUI).
 set -e
 cd "$(dirname "$0")/.."
-[ -x build/mklist ] || { echo "build first: make"; exit 1; }
 VERSION=$(sed -n "s/^ *VERSION = '\(.*\)';/\1/p" src/mklist.pas | head -1)
-ARCH=$(dpkg --print-architecture)
 STAGE=build/deb-stage
-OUT=build/mklist_${VERSION}_${ARCH}.deb
 [ -d "$STAGE" ] && rm -r "$STAGE"
-make install DESTDIR="$STAGE" PREFIX=/usr > /dev/null
+if [ "$1" = arm64 ]; then
+  ARCH=arm64; STRIP=aarch64-linux-gnu-strip
+  [ -x build/arm64/mklist ] || { echo "build first: tools/cross-arm64.sh"; exit 1; }
+  install -d "$STAGE/usr/bin" "$STAGE/usr/share/doc/mklist"
+  install -m 755 build/arm64/mklist "$STAGE/usr/bin/mklist"
+  install -m 644 README.md LICENSE "$STAGE/usr/share/doc/mklist/"
+else
+  ARCH=$(dpkg --print-architecture); STRIP=strip
+  [ -x build/mklist ] || { echo "build first: make"; exit 1; }
+  make install DESTDIR="$STAGE" PREFIX=/usr > /dev/null
+fi
+OUT=build/mklist_${VERSION}_${ARCH}.deb
 # no debug symbols (the GUI binary is 60 MB with them)
-for f in "$STAGE"/usr/bin/*; do strip --strip-unneeded "$f"; done
+for f in "$STAGE"/usr/bin/*; do $STRIP --strip-unneeded "$f"; done
 cat > "$STAGE/usr/share/doc/mklist/copyright" <<EOT
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: mklist

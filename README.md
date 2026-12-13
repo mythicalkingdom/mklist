@@ -58,5 +58,6 @@ program (`src/uViewer.pas`, `src/uSession.pas`); `gui/` holds the front end. See
 ## Packages
 
 - `make deb` builds `build/mklist_<version>_<arch>.deb` (terminal viewer, and `mklistg` with its menu entry and icons when Lazarus is available).
+- `make arm64` cross-compiles `mklist` for 64 bit ARM Linux (Raspberry Pi, ARM servers) and builds `build/mklist_<version>_arm64.deb`, terminal viewer only (needs fpcupdeluxe, `binutils-aarch64-linux-gnu` and `libc6-dev-arm64-cross`; see `tools/cross-arm64.sh`). Not run on ARM hardware.
 - `make installer` cross-compiles `mklist.exe` and `mklistg.exe` (`make win-console`, `make win` build one each) and builds the Inno Setup installer with both under wine; `installer\build-installer.bat` does it on Windows (see `installer/README.md`).
 - `python3 tools/mkicons.py` regenerates the PNG, `.ico` and `.res` icon files from `icons/mklistg.svg`.
