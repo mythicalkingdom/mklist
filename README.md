@@ -1,8 +1,15 @@
-# mklist (Free Pascal)
+# mklist
 
-A Free Pascal port of the Rust `list` text-mode file browser (itself modelled on Vernon Buerg's DOS
-LIST): same keys, text and hex modes, status lines top and bottom, memory-windowed reading of big
-files, stdin as a pager, follow/tail, command history, remembered positions, bytes search, and regex search, and ANSI colour/bold/underline codes and man-page backspace overstrike (shown as colours), and Markdown formatting for .md files (toggle with the `md` command).
+A text-mode file viewer written in Free Pascal, modelled on Vernon Buerg's DOS LIST: text and hex modes, status lines
+top and bottom, memory-windowed reading of big files, stdin as a pager, follow/tail, command history, remembered
+positions, bytes search and regex search, ANSI colour/bold/underline codes, man-page backspace overstrike (shown as
+colours), and Markdown formatting for .md files (toggle with the `md` command).
+
+The terminal viewer in text mode, and in hex mode (Alt-H toggles):
+
+![mklist in a terminal, text mode](docs/mklist.png)
+
+![mklist in a terminal, hex mode](docs/mklist-hex.png)
 
     make                              # needs fpc 3.2+; produces build/mklist (about 420 KB)
     make install                      # /usr/local/bin/mklist (may need sudo)
@@ -12,9 +19,14 @@ files, stdin as a pager, follow/tail, command history, remembered positions, byt
     build/mklist [-x] [-m SIZE] [- | file | wildcard | directory]...
     some-command | build/mklist
 
-Press F1 for the key list; the README of the Rust version describes the commands. The configuration
-(`list.cfg`, `history.txt`, `positions.txt`) lives in the same folder as the Rust version
-(`~/.config/list/`, `%APPDATA%\list\` on Windows), so the two share settings.
+Press F1 for the help: the keys, then the commands you can type on the command line.
+
+![mklist help, the keys](docs/mklist-help.png)
+
+![mklist help, navigation and commands](docs/mklist-help2.png)
+
+The configuration (`list.cfg`, `history.txt`, `positions.txt`) lives in
+`~/.config/list/` (`%APPDATA%\list\` on Windows); `mklist` and `mklistg` share it.
 
 ## Regex search
 
@@ -24,12 +36,12 @@ line anchors, `.` does not cross a newline), non-overlapping, and highlighted on
 is ASCII only, and `.` matches one byte, so it takes two to match an accented letter. In hex mode only the last hit
 is highlighted, and in windowed (big) files a match longer than 4 KB that straddles a 1 MB chunk boundary can be missed.
 
-## How it differs from the Rust version
+## Terminal viewer notes
 
 * **Terminal layer:** mktui's `TuiTerm`, `TuiKeys` and `TuiScreen` (UTF-8 output with only the changed cells written, the
   xterm / VT / Linux console key sequences, a resize follows the terminal). Text is shown as real Unicode where a character
   is one column wide; a wide character (CJK, emoji) shows as `?`, and a character a file has in no encoding shows as the
-  nearest CP437 character. Files that are not UTF-8 are shown as CP437, as before.
+  nearest CP437 character. Files that are not UTF-8 are shown as CP437.
 * **Colours:** the 16 standard terminal colours (so exact shades depend on the terminal theme), and only 8
   background colours (0-7). Find highlight defaults to black on brown.
 * **Mouse:** the wheel scrolls three lines (Shift or Ctrl+wheel a page). Drag to select text (the selection is
@@ -49,8 +61,8 @@ is highlighted, and in windowed (big) files a match longer than 4 KB that stradd
 `tests/run_tests.py` drives the program through a pseudo-terminal and reads the screen back with a terminal
 emulator (`pyte`), so it checks what a user would see: views, search and regex, big-file windowing and line
 numbers, stdin, follow/tail, Esc handling, key bursts, history, remembered positions, windows, copy, resize, etc.
-The same suite passes for the Rust version (`LIST_BIN=/path/to/list python3 tests/run_tests.py`), which keeps the
-two implementations in agreement. `-k NAME` selects tests and `-v` prints tracebacks.
+`LIST_BIN=/path/to/mklist python3 tests/run_tests.py` tests another build; `-k NAME` selects tests and `-v` prints
+tracebacks.
 
 ## mklistg, the GUI viewer
 
@@ -58,6 +70,10 @@ two implementations in agreement. `-k NAME` selects tests and `-v` prints traceb
 view with real bold / italic for ANSI, man-page and Markdown formatting, a find dialog (text, regex, hex bytes), mouse
 selection and copy, scroll bar for huge files, light and dark themes. It shares the viewing core with the terminal
 program (`src/uViewer.pas`, `src/uSession.pas`); `gui/` holds the front end. See [gui/README.md](gui/README.md).
+
+![mklistg, light theme, with search hits](docs/mklistg.png)
+
+![mklistg, dark theme, hex mode](docs/mklistg-hex.png)
 
 ## Shared code
 

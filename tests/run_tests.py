@@ -6,7 +6,6 @@
     python3 tests/run_tests.py -k regex -v     # only tests whose name contains 'regex'
 
 Needs:  pip install pyte
-The same tests are meant to pass for every implementation (Rust and Free Pascal).
 """
 import glob
 import os

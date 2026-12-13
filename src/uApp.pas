@@ -91,7 +91,7 @@ implementation
 const
   KEYS_HINT = 'Keys: ↑↓→← PgUp PgDn F10=exit F1=Help';
 
-  HELP2: array[0..22] of string = (
+  HELP2: array[0..25] of string = (
     '',
     '                  NAVIGATION AND COMMAND LINE',
     '',
@@ -114,25 +114,30 @@ const
     '    windows | save | toggles | dos | help | quit | exit',
     '    mem SIZE                 max memory per file (512K, 1M, 8M ...); bigger',
     '                             files are read in windows around your position',
-    '  Alt-W splits the screen into two windows; Alt-W switches, Q closes one.');
+    '  Alt-W splits the screen into two windows; Alt-W switches, Q closes one.',
+    '  Mouse: the wheel scrolls (Shift or Ctrl: a page); drag selects and copies to the',
+    '  terminal clipboard, double click a word, three clicks a line; Shift+drag is the',
+    '  terminal''s own selection; the mouse command switches it off.');
 
-  FKEYS: array[0..16] of string = (
+  FKEYS: array[0..19] of string = (
     'F1  Display HELP', 'F2  set FIND bg', 'F3  Find next text', 'F4  set FIND fg',
     'F5  set text bg', 'F6  set text fg', 'F7  set 1/25 bg', 'F8  set 1/25 fg',
     'F9  Find prev text', 'F10 Exit to DOS', '\   Scan for exact text', '/   Find any case text',
-    '', 'P   Printer on/off', 'W   Wrap long lines', 'Q   quit to next file', 'X   Exit to DOS, cls');
-  ALT1: array[0..16] of string = (
+    '', 'P   Printer on/off', 'W   Wrap long lines', 'Q   quit to next file', 'X   Exit to DOS, cls',
+    '', '', '');
+  ALT1: array[0..19] of string = (
     'a-A  find text Again', 'a-B  mark Bottom line', 'a-C  Save options', 'a-D  copy to file',
     'a-E  toggle EGA 25/43', 'a-F  get new Filespec', 'a-G  Goto DOS', 'a-H  toggle Hex mode',
     'a-I  insert new file', 'a-J  Junk filter', 'a-K  toggle Key ahead', 'a-L  toggle preLoading',
     'a-M  Mark top line', 'a-N  screen saving', 'a-O  append data', 'a-P  print marked',
-    'a-R  Ruler on/off');
-  ALT2: array[0..16] of string = (
+    'a-Q  ANSI/man codes', 'a-R  Ruler on/off', '', '');
+  ALT2: array[0..19] of string = (
     'a-S  Sharing on/off', 'a-T  Tabs on/off', 'a-U  Unmark lines', 'a-V  file select menu',
     'a-W  toggle windows', 'a-X  exit, restore screen', 'a-Y  recall bookmark', 'a-Z  show toggles',
     '', '7/8/*  hi-bit filters', '+/-/#  skip to line #', '$      skip to hex offset',
     '1      display first file', '', 'f      follow (tail) on/off', 'r      regex search',
-    'Enter  command line');
+    'Enter  command line',
+    'MOUSE  wheel scrolls', 'drag   select + copy', 'dbl/triple click: word/line');
 
 { ---------------------------------------------------------------- small helpers }
 
@@ -358,10 +363,10 @@ var
 begin
   SetLength(rows, 0);
   if helpPage = 0 then begin
-    SetLength(rows, 19);
+    SetLength(rows, 22);
     rows[0] := '';
     rows[1] := PadR('   FUNCTION KEYS', 26) + PadR('   ALT- KEYS', 26) + '   ALT- KEYS';
-    for i := 0 to 16 do
+    for i := 0 to 19 do
       rows[2 + i] := ' ' + PadR(FKEYS[i], 25) + ' ' + PadR(ALT1[i], 25) + ' ' + ALT2[i];
   end else begin
     SetLength(rows, Length(HELP2));
@@ -1173,7 +1178,7 @@ begin
   end
   else if cmd = 'mouse' then begin
     ses.opts.mouse := not ses.opts.mouse;
-    if ses.opts.mouse then msg := 'Mouse on: wheel scrolls, drag selects and copies (Shift+drag: the terminal's own selection)' else msg := 'Mouse off: the terminal selects text (on: wheel scrolls, drag selects and copies)';
+    if ses.opts.mouse then msg := 'Mouse on: wheel scrolls, drag selects and copies (Shift+drag: the terminal''s own selection)' else msg := 'Mouse off: the terminal selects text (on: wheel scrolls, drag selects and copies)';
   end
   else if cmd = 'hibit' then begin
     if arg = '7' then ses.opts.hibit := 1 else if arg = '*' then ses.opts.hibit := 2 else ses.opts.hibit := 0;
