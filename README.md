@@ -32,9 +32,11 @@ is highlighted, and in windowed (big) files a match longer than 4 KB that stradd
   nearest CP437 character. Files that are not UTF-8 are shown as CP437, as before.
 * **Colours:** the 16 standard terminal colours (so exact shades depend on the terminal theme), and only 8
   background colours (0-7). Find highlight defaults to black on brown.
-* **Mouse:** the wheel scrolls three lines (Shift or Ctrl+wheel a page). While the mouse is on, the terminal's own
-  selection needs Shift+drag; the `mouse` command (or the toggles list) switches it off, and `mouse=` in `list.cfg` keeps
-  the choice.
+* **Mouse:** the wheel scrolls three lines (Shift or Ctrl+wheel a page). Drag to select text (the selection is
+  shown reversed), double click a word, click three times for a line; letting go copies the text to the terminal's
+  clipboard (the OSC 52 sequence: xterm, kitty, WezTerm, Windows Terminal and tmux with `set-clipboard on` accept it;
+  some terminals need it enabled). Any key clears the selection. While the mouse is on, the terminal's own selection needs
+  Shift+drag; the `mouse` command (or the toggles list) switches it off, and `mouse=` in `list.cfg` keeps the choice.
 * **Keyboard:** mktui's key parser. A lone Esc is delivered after 40 ms, long pastes work, and UTF-8 can be typed on the
   command line.
 * Alt-E (25/43 rows) is not supported. Resizing the terminal works on Unix.

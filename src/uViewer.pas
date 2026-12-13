@@ -77,6 +77,8 @@ type
     botOff: Int64;
     vrows: array of TVRow;          { filled by Layout (text view) }
     nvrows: Integer;
+    selLo, selHi: Int64;            { the selected bytes [selLo, selHi), absolute offsets; -1 = none (the terminal paints it reversed) }
+    winTop, winH, textY: Integer;   { where the last Render put the window: its status line, its height and its first text row }
     hrows: array of THexRow;        { filled by Layout (hex view) }
     nhrows: Integer;
     hasRuler: Boolean;
@@ -112,6 +114,11 @@ type
     { The text as displayed (formatting codes removed, UTF-8) between absolute offsets a and b, at most maxChars
       characters; lines are separated by LF. Only what is in the memory window is returned. }
     function TextInRange(a, b: Int64; maxChars: Integer; const o: TOpts): string;
+    { the terminal's mouse: the absolute offset under a screen cell (-1 in hex mode / outside the text), and the range of the
+      word or the line there }
+    function OffsetAtCell(x, y: Integer): Int64;
+    function WordAtCell(x, y: Integer; out lo, hi: Int64): Boolean;
+    function LineAtCell(y: Integer; out lo, hi: Int64): Boolean;
     function HexLabel(absOff: Int64): string;
     function LineEndFull(i: Integer): Int64;
   private
@@ -722,6 +729,7 @@ constructor TViewer.Create;
 begin
   inherited Create;
   path := ''; name := ''; mtime := '';
+  selLo := -1; selHi := -1; winTop := 0; winH := 0; textY := 0;
   SetLength(data, 0); SetLength(starts, 0);
   utf8 := True; isMd := False;
   base := 0; lineBase := 0; fileLen := 0; limit := 1 shl 20;
@@ -1730,6 +1738,7 @@ begin
     end;
     Inc(y);
   end;
+  winTop := y0; winH := h; textY := y;
   if hex then PaintHex(y, w, o) else PaintText(y, w, o);
 
   { top status line }
@@ -1852,9 +1861,60 @@ begin
         fg := tf; bg := tb;
         if (c.fl <> 0) or (c.fg >= 0) or (c.bg >= 0) then StyleColors(c, fg, bg);
       end;
+      if (selLo >= 0) and (c.src >= selLo) and (c.src < selHi) then begin fg := o.textBg; bg := o.textFg and 7; end;
       if c.u > 127 then ScrPutU(x, y, c.u, c.ch, fg, bg) else ScrPut(x, y, c.ch, fg, bg);
     end;
   end;
+end;
+
+function TViewer.OffsetAtCell(x, y: Integer): Int64;
+var
+  r: Integer;
+begin
+  Result := -1;
+  if hex or (nvrows = 0) then Exit;
+  r := y - textY;
+  if r < 0 then r := 0;
+  if r > nvrows - 1 then r := nvrows - 1;
+  if x < 0 then x := 0;
+  if x < vrows[r].n then Result := vrows[r].cell[x].src
+  else if vrows[r].n > 0 then Result := vrows[r].cell[vrows[r].n - 1].src + 1
+  else Result := base + starts[vrows[r].line];
+end;
+
+function TViewer.WordAtCell(x, y: Integer; out lo, hi: Int64): Boolean;
+var
+  r, a, b: Integer;
+
+  function WordCh(u: Cardinal): Boolean;
+  begin
+    Result := (u = Ord('_')) or ((u >= 48) and (u <= 57)) or ((u >= 65) and (u <= 90)) or ((u >= 97) and (u <= 122)) or (u >= 128);
+  end;
+
+begin
+  Result := False;
+  r := y - textY;
+  if hex or (r < 0) or (r >= nvrows) or (x < 0) or (x >= vrows[r].n) then Exit;
+  a := x; b := x;
+  if WordCh(vrows[r].cell[x].u) then begin
+    while (a > 0) and WordCh(vrows[r].cell[a - 1].u) do Dec(a);
+    while (b < vrows[r].n - 1) and WordCh(vrows[r].cell[b + 1].u) do Inc(b);
+  end;
+  lo := vrows[r].cell[a].src;
+  hi := vrows[r].cell[b].src + 1;
+  Result := True;
+end;
+
+function TViewer.LineAtCell(y: Integer; out lo, hi: Int64): Boolean;
+var
+  r: Integer;
+begin
+  Result := False;
+  r := y - textY;
+  if hex or (r < 0) or (r >= nvrows) then Exit;
+  lo := base + starts[vrows[r].line];
+  hi := base + LineEndFull(vrows[r].line);
+  Result := True;
 end;
 
 function TViewer.HexLabel(absOff: Int64): string;

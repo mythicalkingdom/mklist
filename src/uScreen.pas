@@ -28,9 +28,13 @@ procedure ScrPutU(x, y: Integer; u: Cardinal; ch: Byte; fg, bg: Byte);
 function ScrPutsN(x, y: Integer; const s: string; maxCols: Integer; fg, bg: Byte): Integer;
 function ScrPuts(x, y: Integer; const s: string; fg, bg: Byte): Integer;
 procedure ScrFill(x, y, w: Integer; ch: Byte; fg, bg: Byte);
+{ put a text on the clipboard of the terminal (the escape sequence OSC 52); False when it is too long and was cut }
+function ScrCopy(const text: string): Boolean;
 procedure ScrFlush;
 
 implementation
+
+uses base64;
 
 var
   scr: TTuiScreen;
@@ -164,6 +168,18 @@ var
   i: Integer;
 begin
   for i := 0 to w - 1 do ScrPut(x + i, y, ch, fg, bg);
+end;
+
+function ScrCopy(const text: string): Boolean;
+const
+  MAXCOPY = 70000;      { terminals take about 100 KB of base64 }
+var
+  s: string;
+begin
+  s := text;
+  Result := Length(s) <= MAXCOPY;
+  if not Result then s := Copy(s, 1, MAXCOPY);
+  TuiWrite(#27']52;c;' + EncodeStringBase64(s) + #7);
 end;
 
 procedure ScrFlush;

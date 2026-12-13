@@ -20,9 +20,16 @@ type
   public
     ses: TSession;
     mouseApplied: Boolean;
+    selAnchor: Int64;            { where the mouse went down }
+    selWin: Integer;             { the window of the selection }
+    selecting, selMoved: Boolean;
+    lastWordTick: QWord;         { for the third click (a line) }
+    lastWordRow: Integer;
     constructor Create(AFiles: TStringList; const AMenuDir: string; AHex: Boolean; AMem: Int64;
                        ASpool: TSpool);
     procedure Run;
+    procedure ClearSelection;
+    procedure MouseKey(const k: TKey);
     procedure Finish;
     function ExitClear: Boolean;
   private
@@ -423,7 +430,7 @@ begin
   lines[13] := 'Remember pos .... ' + OnOff(ses.opts.remember) + '   (remember)';
   lines[14] := 'ANSI/man codes .. ' + OnOff(ses.opts.ansi) + '   (Alt-Q)';
   lines[15] := 'Markdown (.md) .. ' + OnOff(ses.opts.md) + '   (md)';
-  lines[16] := 'Mouse wheel ..... ' + OnOff(ses.opts.mouse) + '   (mouse)';
+  lines[16] := 'Mouse ........... ' + OnOff(ses.opts.mouse) + '   (mouse)';
   w := 50;
   h := Length(lines) + 2;
   if (ScrW < w) or (ScrH < h + 1) then Exit;
@@ -486,8 +493,79 @@ end;
 
 { ---------------------------------------------------------------- key handling }
 
+procedure TApp.ClearSelection;
+var
+  i: Integer;
+begin
+  for i := 0 to High(ses.wins) do begin ses.wins[i].selLo := -1; ses.wins[i].selHi := -1; end;
+  selecting := False;
+end;
+
+{ the mouse in the text: drag to select (the cell where it went down and the one under it are both in), double click a word,
+  a third click the line; letting go copies the text to the terminal's clipboard }
+procedure TApp.MouseKey(const k: TKey);
+var
+  i, w: Integer;
+  v: TViewer;
+  o, lo, hi: Int64;
+  s: string;
+begin
+  case k.kind of
+    kMouseDown: begin
+      ClearSelection;
+      w := -1;
+      for i := 0 to High(ses.wins) do
+        if (k.y >= ses.wins[i].winTop) and (k.y < ses.wins[i].winTop + ses.wins[i].winH) then w := i;
+      if w < 0 then Exit;
+      ses.active := w;
+      v := ses.wins[w];
+      if v.hex or (k.y <= v.winTop) or (k.y < v.textY) then Exit;
+      selWin := w;
+      if (k.n >= 2) and (GetTickCount64 - lastWordTick < 700) and (k.y = lastWordRow) and v.LineAtCell(k.y, lo, hi) then begin
+        v.selLo := lo; v.selHi := hi; selMoved := True; lastWordTick := 0;
+        Exit;
+      end;
+      if k.n >= 2 then begin
+        if v.WordAtCell(k.x, k.y, lo, hi) then begin
+          v.selLo := lo; v.selHi := hi; selMoved := True;
+          lastWordTick := GetTickCount64; lastWordRow := k.y;
+        end;
+        Exit;
+      end;
+      o := v.OffsetAtCell(k.x, k.y);
+      if o < 0 then Exit;
+      selAnchor := o; selecting := True; selMoved := False;
+    end;
+    kMouseDrag: if selecting then begin
+      v := ses.wins[selWin];
+      if k.y < v.textY then v.Up(1, ses.opts)
+      else if k.y >= v.winTop + v.winH then v.Down(1, ses.opts);
+      o := v.OffsetAtCell(k.x, k.y);
+      if o < 0 then Exit;
+      if o >= selAnchor then begin v.selLo := selAnchor; v.selHi := o + 1; end
+      else begin v.selLo := o; v.selHi := selAnchor + 1; end;
+      selMoved := True;
+    end;
+    kMouseUp: begin
+      selecting := False;
+      if selWin > High(ses.wins) then Exit;
+      v := ses.wins[selWin];
+      if (v.selLo < 0) or not selMoved then begin ClearSelection; Exit; end;
+      s := v.TextInRange(v.selLo, v.selHi, 4 * 1024 * 1024, ses.opts);
+      if s = '' then begin ClearSelection; Exit; end;
+      if ScrCopy(s) then msg := 'Copied ' + IntToStr(Utf8Len(s)) + ' characters to the terminal clipboard'
+      else msg := 'Copied the first part (text too long for the terminal clipboard)';
+    end;
+  end;
+end;
+
 procedure TApp.OnKey(const k: TKey);
 begin
+  if k.kind in [kMouseDown, kMouseDrag, kMouseUp] then begin
+    if mode = mNormal then MouseKey(k);
+    Exit;
+  end;
+  ClearSelection;
   case mode of
     mHelp: begin
       if (helpPage < 1) and (k.kind <> kEsc) then Inc(helpPage) else mode := mNormal;
@@ -1095,7 +1173,7 @@ begin
   end
   else if cmd = 'mouse' then begin
     ses.opts.mouse := not ses.opts.mouse;
-    if ses.opts.mouse then msg := 'Mouse wheel scrolls (Shift+drag selects text)' else msg := 'Mouse off: the terminal selects text';
+    if ses.opts.mouse then msg := 'Mouse on: wheel scrolls, drag selects and copies (Shift+drag: the terminal's own selection)' else msg := 'Mouse off: the terminal selects text (on: wheel scrolls, drag selects and copies)';
   end
   else if cmd = 'hibit' then begin
     if arg = '7' then ses.opts.hibit := 1 else if arg = '*' then ses.opts.hibit := 2 else ses.opts.hibit := 0;

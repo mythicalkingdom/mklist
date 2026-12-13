@@ -93,6 +93,31 @@ def mouse_wheel(env):
     expect("Mouse off" in s.bottom(), s.bottom())
 
 
+def clip_of(s):
+    """the text of the last OSC 52 (terminal clipboard) sequence the program wrote"""
+    import base64, re
+    m = re.findall(rb"\x1b\]52;c;([^\x07\x1b]*)\x07", bytes(s.raw))
+    return base64.b64decode(m[-1]).decode("utf-8") if m else None
+
+
+@test
+def mouse_select_and_copy(env):
+    big(env)
+    s = env.start("big.txt")
+    s.send("\x1b[<0;1;2M")               # press at the first cell of the first text row (SGR is 1 based)
+    s.send("\x1b[<32;6;2M")              # drag to column 6
+    expect(s.highlighted(1).startswith("line 1"), "selection is highlighted: %r" % s.highlighted(1))
+    s.send("\x1b[<0;6;2m")               # release: copy
+    eq(clip_of(s), "line 1", "dragged text is copied")
+    expect("Copied 6 characters" in s.bottom(), s.bottom())
+    s.send("\x1b[<0;2;3M\x1b[<0;2;3m\x1b[<0;2;3M\x1b[<0;2;3m", wait=0.5)    # a double click: a word
+    eq(clip_of(s), "line", "double click copies the word")
+    s.send("\x1b[<0;2;3M\x1b[<0;2;3m\x1b[<0;2;3M\x1b[<0;2;3m\x1b[<0;2;3M\x1b[<0;2;3m", wait=0.5)   # three clicks: the line
+    expect((clip_of(s) or "").startswith("line 2 some text"), "three clicks copy the line: %r" % clip_of(s))
+    s.send("w")                           # a key clears the highlight
+    expect(s.highlighted(2) == "", s.highlighted(2))
+
+
 @test
 def hex_view(env):
     env.write("a.txt", "10 FORI=1TO3:PRINTI;:NEXTI\r\n20 OPEN\r\n")

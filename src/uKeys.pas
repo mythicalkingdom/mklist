@@ -8,12 +8,14 @@ interface
 
 type
   TKeyKind = (kNone, kChar, kAlt, kF, kUp, kDown, kLeft, kRight, kPgUp, kPgDn, kHome, kEnd,
-              kEnter, kEsc, kBack, kDel, kTab, kCtrl);
+              kEnter, kEsc, kBack, kDel, kTab, kCtrl,
+              kMouseDown, kMouseDrag, kMouseUp);   { the left button: x, y = the cell, n = 1 or 2 clicks }
   TKey = record
     kind: TKeyKind;
     ch: Char;        { kChar: the character (a single byte of a UTF-8 sequence for non-ASCII);
                        kAlt: the lower-case letter; kCtrl: the lower-case letter }
-    n: Integer;      { kF: the function key number }
+    n: Integer;      { kF: the function key number; kMouseDown: the number of clicks (2 = a double click) }
+    x, y: Integer;   { kMouse...: the screen cell, 0 based }
   end;
 
 procedure KeysInit;
@@ -68,7 +70,7 @@ var
   i: Integer;
 begin
   Result := True;
-  k.kind := kNone; k.ch := #0; k.n := 0;
+  k.kind := kNone; k.ch := #0; k.n := 0; k.x := 0; k.y := 0;
   case e.Kind of
     kkChar:
       if (e.Mods and kmCtrl) <> 0 then begin
@@ -111,6 +113,15 @@ begin
           if e.Act = maWheelUp then k.kind := kUp else k.kind := kDown;
           synth := k; synthN := 2;
         end;
+      end else if e.Btn = 1 then begin
+        case e.Act of
+          maDown: begin k.kind := kMouseDown; k.n := e.Clicks; end;
+          maDrag: k.kind := kMouseDrag;
+          maUp: k.kind := kMouseUp;
+        else
+          Result := False;
+        end;
+        k.x := e.MX; k.y := e.MY;
       end else Result := False;
     kkPaste: begin
       { pasted text: typed in, without the control characters }
@@ -128,7 +139,7 @@ function KeyRead(out k: TKey): Boolean;
 var
   e: TTuiKey;
 begin
-  k.kind := kNone; k.ch := #0; k.n := 0;
+  k.kind := kNone; k.ch := #0; k.n := 0; k.x := 0; k.y := 0;
   if synthN > 0 then begin
     k := synth; Dec(synthN);
     Exit(True);

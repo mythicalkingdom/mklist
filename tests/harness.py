@@ -62,6 +62,7 @@ class Session:
         self.screen = Screen(cols, rows)
         self.stream = pyte.ByteStream(self.screen)
         self.status = None
+        self.raw = bytearray()        # everything the program wrote (for the clipboard sequence)
         self.pump(0.6)
 
     # ---- terminal plumbing
@@ -86,6 +87,7 @@ class Session:
                     return
                 if not data:
                     return
+                self.raw += data
                 self.stream.feed(data)
 
     def send(self, keys, wait=0.25):
