@@ -8,17 +8,17 @@ interface
 
 uses
   Classes, SysUtils, Graphics, Forms, Controls, StdCtrls, ExtCtrls, Menus, Clipbrd, LCLType, Math, Types, Dialogs,
-  LazUTF8, {$IFDEF UNIX}BaseUnix,{$ENDIF} BGRABitmap, BGRABitmapTypes, BGRAVirtualScreen,
+  LazUTF8, {$IFDEF UNIX}BaseUnix, Process,{$ENDIF} BGRABitmap, BGRABitmapTypes, BGRAVirtualScreen,
   uTheme, uCP437, uOpts, uViewer, uSpool, uSession;
 
 const
-  VERSION = '0.1.2';
+  VERSION = '0.1.3';
 
   { commands (menu items and keys) }
   cmOpen = 1; cmClose = 2; cmSaveOpts = 3; cmQuit = 4; cmCopy = 5; cmFind = 6; cmFindExact = 7; cmNext = 8;
   cmPrev = 9; cmGoto = 10; cmHex = 11; cmWrap = 12; cmTabs = 13; cmRuler = 14; cmJunk = 15; cmAnsi = 16;
   cmMd = 17; cmFollow = 18; cmHi8 = 19; cmHi7 = 20; cmHiStar = 21; cmMem = 22; cmDark = 23; cmBigger = 24;
-  cmSmaller = 25; cmHelp = 26; cmAbout = 27; cmNextTab = 28; cmPrevTab = 29; cmSelectAll = 30; cmResetSize = 31;
+  cmSmaller = 25; cmHelp = 26; cmAbout = 27; cmNextTab = 28; cmPrevTab = 29; cmSelectAll = 30; cmResetSize = 31; cmFont = 32;
 
 type
   TCmdLine = record
@@ -29,6 +29,18 @@ type
     Keys, DumpFile, ScreenShot: String;
     WaitSec: Integer;
     Stdin: Boolean;
+  end;
+
+  { event handlers for the font dialog (nested procedures cannot be events) }
+  TFontPick = class
+    LB: TListBox;
+    AllB: TCheckBox;
+    Prev: TLabel;
+    All, Mono: TStringList;
+    Current: String;
+    procedure Fill;
+    procedure Preview(Sender: TObject);
+    procedure ToggleAll(Sender: TObject);
   end;
 
   TTabRect = record
@@ -85,6 +97,7 @@ type
     procedure FindDialog(Exact: Boolean);
     procedure GotoDialog;
     procedure ShowKeys;
+    procedure FontDialog;
     procedure SelectWord(Row, Col: Integer);
     procedure SelectLine(Row: Integer);
     procedure CopySelection;
@@ -562,6 +575,7 @@ begin
   AddItem(M, 'Max memory per file...', cmMem);
   AddItem(M, '-', 0);
   AddItem(M, 'Dark theme', cmDark);
+  AddItem(M, 'Font...', cmFont);
   AddItem(M, 'Larger text', cmBigger, 'Ctrl++');
   AddItem(M, 'Smaller text', cmSmaller, 'Ctrl+-');
   AddItem(M, 'Normal text size', cmResetSize, 'Ctrl+0');
@@ -663,6 +677,7 @@ begin
         SetStatus(Ses.CmdMem(S));
     end;
     cmDark: begin ApplyTheme(not Dark); SaveSettings; end;
+    cmFont: FontDialog;
     cmBigger: begin FontPx := Min(48, FontPx + 1); MeasureFont; SaveSettings; end;
     cmResetSize: begin FontPx := 15; MeasureFont; SaveSettings; end;
     cmSmaller: begin FontPx := Max(8, FontPx - 1); MeasureFont; SaveSettings; end;
@@ -696,6 +711,158 @@ begin
   finally
     F.Free;
   end;
+end;
+
+procedure TFontPick.Fill;
+var
+  J: Integer;
+  Src: TStringList;
+begin
+  if AllB.Checked then Src := All else Src := Mono;
+  LB.Items.BeginUpdate;
+  try
+    LB.Items.Clear;
+    for J := 0 to Src.Count - 1 do LB.Items.Add(Src[J]);
+  finally
+    LB.Items.EndUpdate;
+  end;
+  J := LB.Items.IndexOf(Current);
+  if J >= 0 then LB.ItemIndex := J;
+end;
+
+procedure TFontPick.Preview(Sender: TObject);
+begin
+  if LB.ItemIndex >= 0 then begin
+    Prev.Font.Name := LB.Items[LB.ItemIndex];
+    Prev.Caption := 'The quick brown fox 0123456789 {}[]()' + LineEnding + 'iiiiiiiiii MMMMMMMMMM';
+  end;
+end;
+
+procedure TFontPick.ToggleAll(Sender: TObject);
+begin
+  Fill;
+  Preview(nil);
+end;
+
+{ the installed fixed-pitch families according to fontconfig (fast; 2000+ fonts are too slow to measure one by one) }
+function FixedFromFontconfig(All, Mono: TStringList): Boolean;
+{$IFDEF UNIX}
+var
+  Out, Parts: TStringList;
+  M: TMemoryStream;
+  Proc: TProcess;
+  Buf: array[0..4095] of Byte;
+  N, I, J, K: Integer;
+  Fam: String;
+begin
+  Result := False;
+  Proc := TProcess.Create(nil);
+  M := TMemoryStream.Create;
+  Out := TStringList.Create;
+  Parts := TStringList.Create;
+  try
+    try
+      Proc.Executable := 'fc-list';
+      Proc.Parameters.Add(':spacing=100');
+      Proc.Parameters.Add('-f');
+      Proc.Parameters.Add('%{family}\n');
+      Proc.Options := [poUsePipes, poNoConsole];
+      Proc.Execute;
+      repeat
+        N := Proc.Output.Read(Buf, SizeOf(Buf));
+        if N > 0 then M.Write(Buf, N);
+      until N <= 0;
+      Proc.WaitOnExit;
+      if Proc.ExitStatus <> 0 then Exit;
+      M.Position := 0;
+      Out.LoadFromStream(M);
+    except
+      Exit;
+    end;
+    All.CaseSensitive := False;
+    for I := 0 to Out.Count - 1 do begin
+      Parts.CommaText := StringReplace(Out[I], '"', '', [rfReplaceAll]);
+      for J := 0 to Parts.Count - 1 do begin
+        Fam := Trim(Parts[J]);
+        K := All.IndexOf(Fam);
+        if (Fam <> '') and (K >= 0) then Mono.Add(All[K]);
+      end;
+    end;
+    Result := Mono.Count > 0;
+  finally
+    Parts.Free; Out.Free; M.Free; Proc.Free;
+  end;
+end;
+{$ELSE}
+begin
+  Result := False;
+end;
+{$ENDIF}
+
+{ the font chooser: every installed fixed-width font (or all fonts), with a preview }
+procedure TMainForm.FontDialog;
+var
+  F: TForm;
+  P: TFontPick;
+  Ok, Cancel: TButton;
+  I: Integer;
+  N: String;
+
+  function IsFixed(const Nm: String): Boolean;
+  var
+    A, B, C: Integer;
+  begin
+    Mz.FontName := Nm; Mz.FontHeight := 16; Mz.FontStyle := [];
+    A := Mz.TextSize('i').cx; B := Mz.TextSize('M').cx; C := Mz.TextSize('W').cx;
+    Result := (A > 0) and (A = B) and (B = C);
+  end;
+
+begin
+  P := TFontPick.Create;
+  P.All := TStringList.Create; P.Mono := TStringList.Create;
+  P.Current := FontName;
+  F := TForm.CreateNew(Self);
+  try
+    P.All.Sorted := True; P.All.Duplicates := dupIgnore;
+    P.Mono.Sorted := True; P.Mono.Duplicates := dupIgnore;
+    for I := 0 to Screen.Fonts.Count - 1 do begin
+      N := Screen.Fonts[I];
+      if (N <> '') and (N[1] <> '@') then P.All.Add(N);
+    end;
+    if not FixedFromFontconfig(P.All, P.Mono) then
+      for I := 0 to P.All.Count - 1 do
+        if IsFixed(P.All[I]) then P.Mono.Add(P.All[I]);
+    if (FontName <> '') and (P.Mono.IndexOf(FontName) < 0) then P.Mono.Add(FontName);
+    F.Caption := 'Font';
+    F.Position := poOwnerFormCenter;
+    F.BorderStyle := bsDialog;
+    F.ClientWidth := S_(420); F.ClientHeight := S_(380);
+    P.LB := TListBox.Create(F); P.LB.Parent := F;
+    P.LB.Left := S_(12); P.LB.Top := S_(12); P.LB.Width := S_(396); P.LB.Height := S_(200);
+    P.AllB := TCheckBox.Create(F); P.AllB.Parent := F; P.AllB.Left := S_(12); P.AllB.Top := S_(220);
+    P.AllB.Caption := 'Show all fonts (proportional fonts misalign columns)';
+    P.Prev := TLabel.Create(F); P.Prev.Parent := F; P.Prev.Left := S_(12); P.Prev.Top := S_(252);
+    P.Prev.Width := S_(396); P.Prev.Height := S_(70); P.Prev.AutoSize := False; P.Prev.Font.Size := 11;
+    Ok := TButton.Create(F); Ok.Parent := F; Ok.Caption := 'OK'; Ok.Default := True; Ok.ModalResult := mrOk;
+    Ok.Left := S_(240); Ok.Top := S_(338); Ok.Width := S_(80);
+    Cancel := TButton.Create(F); Cancel.Parent := F; Cancel.Caption := 'Cancel'; Cancel.Cancel := True;
+    Cancel.ModalResult := mrCancel; Cancel.Left := S_(328); Cancel.Top := S_(338); Cancel.Width := S_(80);
+    P.Fill;
+    P.LB.OnClick := @P.Preview;
+    P.AllB.OnChange := @P.ToggleAll;
+    P.Preview(nil);
+    F.ActiveControl := P.LB;
+    if (F.ShowModal = mrOk) and (P.LB.ItemIndex >= 0) then begin
+      FontName := P.LB.Items[P.LB.ItemIndex];
+      Theme.MonoName := FontName;
+      SaveSettings;
+      SetStatus('Font: ' + FontName);
+    end;
+  finally
+    F.Free; P.All.Free; P.Mono.Free; P.Free;
+  end;
+  MeasureFont;
+  View.DiscardBitmap;
 end;
 
 procedure TMainForm.FindDialog(Exact: Boolean);

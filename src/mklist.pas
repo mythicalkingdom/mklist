@@ -8,7 +8,7 @@ uses
   MKFile, uScreen, uOpts, uSpool, uKeys, uApp, uSession;
 
 const
-  VERSION = '0.1.2';
+  VERSION = '0.1.3';
   USAGE =
     'LIST - text mode file browser (DOS LIST compatible keys)' + LineEnding + LineEnding +
     'usage: mklist [-x] [-m SIZE] [- | file | wildcard | directory]...' + LineEnding +

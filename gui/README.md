@@ -36,7 +36,8 @@ Options for tests: `--dark`, `--light`, `--size WxH`, `-x` (hex), `-m SIZE`, `--
 `--screenshot FILE.png`, `--wait SECONDS`. `make test-gui` runs the suite in `tests/gui_tests.py` on a nested X
 server (Xephyr; python3-xlib for the tests that send real key events).
 
-Text is one cell per character, so fixed width fonts only (View, Larger / Smaller text, or Ctrl+wheel; the font name
-can be set with `font=` in `mklistg.cfg`); wide (CJK) characters are shown in one cell. **Not in this version:** split
+Text is one cell per character, so fixed width fonts only (View, Larger / Smaller text, or Ctrl+wheel; the font
+is chosen with View, Font... which lists the installed fixed-width fonts, or all fonts if you tick the box; the choice is
+kept as `font=` in `mklistg.cfg`); wide (CJK) characters are shown in one cell. **Not in this version:** split
 windows, block marking and writing, print, and a Windows build (nothing in the code is Unix only, but it has not been
 tried).
